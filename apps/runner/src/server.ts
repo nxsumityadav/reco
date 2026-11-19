@@ -1,0 +1,153 @@
+import { createReadStream, existsSync, readFileSync, statSync } from "node:fs";
+import { Hono } from "hono";
+import { cors } from "hono/cors";
+import { streamSSE } from "hono/streaming";
+import { extract } from "./extract";
+import type { Runner } from "./runs";
+import type { Store } from "./store";
+
+type Listener = (e: { type: string; caseId?: string }) => void;
+
+/**
+ * The local API the desktop app talks to. Bound to 127.0.0.1 only, and every request needs the
+ * per-launch token the app passed in, so other apps and websites on this Mac can't use it.
+ */
+export function createServer(opts: { store: Store; runner: () => Runner; token: string; listeners: Set<Listener> }) {
+  const { store, token, listeners } = opts;
+  const app = new Hono();
+
+  app.use("*", cors({ origin: ["http://localhost:1420", "tauri://localhost", "http://tauri.localhost"], allowHeaders: ["authorization", "content-type"] }));
+  app.use("*", async (c, next) => {
+    if (c.req.method === "OPTIONS") return next();
+    const auth = c.req.header("authorization") ?? `Bearer ${c.req.query("token") ?? ""}`;
+    if (auth !== `Bearer ${token}`) return c.json({ error: "unauthorized" }, 401);
+    return next();
+  });
+
+  app.onError((err, c) => c.json({ error: err.message }, 400));
+
+  app.get("/health", (c) => c.json({ ok: true }));
+
+  app.get("/state", (c) =>
+    c.json({
+      cases: store.cases().map((x) => ({ ...x, running: opts.runner().isRunning(x.id) })),
+      approvals: store
+        .cases()
+        .flatMap((x) => store.thread(x.id).filter((r) => (r.type === "approval" || r.type === "question" || r.type === "handoff") && r.status === "pending").map((r) => ({ caseId: x.id, row: r }))),
+      settings: store.settings(),
+      runner: opts.runner().status(),
+    }),
+  );
+
+  // Settings and profile (non-secret)
+  app.patch("/settings", async (c) => c.json(store.saveSettings(await c.req.json())));
+
+  // Cases
+  app.post("/cases", async (c) => {
+    const { text, fileIds } = await c.req.json<{ text: string; fileIds?: string[] }>();
+    if (!text?.trim()) throw new Error("Describe the problem first");
+    return c.json(opts.runner().createCase(text.trim(), fileIds));
+  });
+  app.get("/cases/:id", (c) => {
+    const id = c.req.param("id");
+    const row = store.case(id);
+    if (!row) return c.json({ error: "not found" }, 404);
+    return c.json({ case: { ...row, running: opts.runner().isRunning(id) }, thread: store.thread(id), files: store.files(id).map(({ text: _t, ...f }) => f) });
+  });
+  app.patch("/cases/:id", async (c) => c.json(store.patchCase(c.req.param("id"), await c.req.json())));
+  app.delete("/cases/:id", (c) => {
+    store.deleteCase(c.req.param("id"));
+    listeners.forEach((l) => l({ type: "state" }));
+    return c.json({ ok: true });
+  });
+  app.post("/cases/:id/messages", async (c) => {
+    const { text, fileIds } = await c.req.json<{ text: string; fileIds?: string[] }>();
+    return c.json(opts.runner().message(c.req.param("id"), text, fileIds));
+  });
+  app.post("/cases/:id/rows/:row/answer", async (c) => {
+    const { answer, fileIds } = await c.req.json<{ answer: string; fileIds?: string[] }>();
+    opts.runner().answer(c.req.param("id"), c.req.param("row"), answer, fileIds);
+    return c.json({ ok: true });
+  });
+  app.post("/cases/:id/rows/:row/decide", async (c) => {
+    const { approved, args } = await c.req.json<{ approved: boolean; args?: Record<string, unknown> }>();
+    opts.runner().decide(c.req.param("id"), c.req.param("row"), approved, args);
+    return c.json({ ok: true });
+  });
+  app.post("/cases/:id/rows/:row/handback", (c) => {
+    opts.runner().handBack(c.req.param("id"), c.req.param("row"));
+    return c.json({ ok: true });
+  });
+
+  // Files: upload (multipart), read, raw bytes
+  app.post("/files", async (c) => {
+    const form = await c.req.formData();
+    const caseId = String(form.get("caseId") || "inbox");
+    const out = [];
+    for (const v of form.getAll("file")) {
+      if (typeof v === "string") continue;
+      if (v.size > 25 * 1024 * 1024) throw new Error(`${v.name} is larger than 25 MB`);
+      const bytes = Buffer.from(await v.arrayBuffer());
+      const { kind, text } = await extract(v.name, bytes);
+      const { text: _t, ...row } = store.addFile(caseId, v.name, bytes, { kind, origin: "you", text });
+      out.push(row);
+    }
+    if (caseId !== "inbox") listeners.forEach((l) => l({ type: "case", caseId }));
+    return c.json(out);
+  });
+  app.get("/files/:id", (c) => {
+    const f = store.file(c.req.param("id"));
+    if (!f) return c.json({ error: "not found" }, 404);
+    return c.json(f);
+  });
+  app.get("/files/:id/raw", (c) => {
+    const f = store.file(c.req.param("id"));
+    if (!f) return c.json({ error: "not found" }, 404);
+    const abs = store.p(f.path);
+    const type = f.kind === "pdf" ? "application/pdf" : f.kind === "image" ? "image/*" : "text/plain; charset=utf-8";
+    return new Response(createReadStream(abs) as unknown as ReadableStream, {
+      headers: { "content-type": type, "content-length": String(statSync(abs).size), "content-disposition": `inline; filename="${encodeURIComponent(f.name)}"` },
+    });
+  });
+
+  // Live browser screenshot
+  app.get("/cases/:id/shot", (c) => {
+    const p = opts.runner().shot(c.req.param("id"));
+    if (!existsSync(p)) return c.body(null, 404);
+    return new Response(readFileSync(p), { headers: { "content-type": "image/png", "cache-control": "no-store" } });
+  });
+
+  // Memory
+  app.get("/memory", (c) => c.json({ files: store.memory(), log: store.memoryLog() }));
+  app.put("/memory", async (c) => {
+    const { path, content } = await c.req.json<{ path: string; content: string }>();
+    store.writeMemory(path, content, "user");
+    return c.json({ ok: true });
+  });
+  app.delete("/memory", async (c) => {
+    store.deleteMemory(c.req.query("path") ?? "");
+    return c.json({ ok: true });
+  });
+
+  // Apps via Composio
+  app.get("/apps", async (c) => c.json(await opts.runner().connections()));
+  app.post("/apps/:toolkit/connect", async (c) => c.json(await opts.runner().connect(c.req.param("toolkit"))));
+  app.delete("/apps/:id", async (c) => {
+    await opts.runner().disconnect(c.req.param("id"));
+    return c.json({ ok: true });
+  });
+
+  // Live updates
+  app.get("/events", (c) =>
+    streamSSE(c, async (stream) => {
+      const l: Listener = (e) => void stream.writeSSE({ data: JSON.stringify(e) });
+      listeners.add(l);
+      const ping = setInterval(() => void stream.writeSSE({ event: "ping", data: "" }), 20_000);
+      await new Promise<void>((resolve) => stream.onAbort(() => resolve()));
+      clearInterval(ping);
+      listeners.delete(l);
+    }),
+  );
+
+  return app;
+}

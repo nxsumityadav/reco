@@ -1,0 +1,29 @@
+{
+  "name": "@reco/runner",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "description": "Runs Reco's agent locally on the user's Mac. Started by the desktop app.",
+  "scripts": {
+    "dev": "RECO_TOKEN=dev RECO_PORT=8788 RECO_DATA_DIR=./.data tsx watch src/main.ts",
+    "build": "esbuild src/main.ts --bundle --platform=node --format=esm --target=node20 --outfile=dist/runner.mjs --banner:js=\"import{createRequire}from'module';const require=createRequire(import.meta.url);\"",
+    "typecheck": "tsc --noEmit",
+    "test": "tsx --test src/*.test.ts"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.6",
+    "esbuild": "^0.28.2",
+    "tsx": "^4.23.15",
+    "typescript": "^7.0.2"
+  },
+  "dependencies": {
+    "@composio/core": "^0.30.0",
+    "@hono/node-server": "^2.1.9",
+    "@langchain/core": "^1.4.2",
+    "@langchain/langgraph": "^1.7.5",
+    "@reco/agent": "workspace:*",
+    "hono": "^4.13.19",
+    "unpdf": "^2.2.1",
+    "zod": "^4.6.7"
+  }
+}

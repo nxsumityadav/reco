@@ -1,0 +1,252 @@
+// Client for the local runner (apps/runner): the real cases, threads, files and memory.
+import { invoke } from "@tauri-apps/api/core";
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { isTauri } from "@/lib/native";
+
+export type CaseStatus = "working" | "needs_you" | "waiting" | "resolved";
+export type Kind = "Warranty" | "Refund" | "Cancellation" | "Replacement" | "Other";
+
+export interface CaseRow {
+  id: string;
+  title: string;
+  brand: string;
+  kind: Kind;
+  status: CaseStatus;
+  stage: number;
+  orderRef?: string;
+  amount?: string;
+  nextCheckAt?: string;
+  allowedRecipients: string[];
+  allowedDomains: string[];
+  model?: string;
+  paused?: boolean;
+  running?: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface Source {
+  title: string;
+  excerpt?: string;
+  url?: string;
+}
+
+export interface ToolStep {
+  kind: string;
+  label: string;
+  detail?: string;
+  secs?: number;
+  running?: boolean;
+}
+
+export type Channel = "email" | "x" | "linkedin" | "reddit" | "browser" | "other";
+
+export type Row = { id: string; at: string } & (
+  | { type: "user"; text: string; fileIds?: string[] }
+  | { type: "agent"; text: string; sources?: Source[] }
+  | { type: "tools"; title: string; steps: ToolStep[] }
+  | { type: "question"; question: string; why: string; options: string[]; acceptFiles?: boolean; answer?: string; status: "pending" | "answered" }
+  | { type: "approval"; tool: string; channel: Channel; title: string; args: Record<string, unknown>; reason: string; status: "pending" | "approved" | "declined" }
+  | { type: "artifact"; fileId: string; name: string; caption?: string }
+  | { type: "browser"; site: string; status: "live" | "paused" | "done"; steps: { label: string; done: boolean }[] }
+  | { type: "handoff"; reason: string; status: "pending" | "done" }
+  | { type: "notice"; tone: "info" | "error"; text: string }
+);
+
+export interface FileMeta {
+  id: string;
+  caseId: string;
+  name: string;
+  kind: "pdf" | "image" | "email" | "post" | "form" | "doc";
+  origin: "you" | "reco";
+  size: number;
+  createdAt: string;
+}
+
+export interface Settings {
+  mode: "ask" | "auto_private" | "auto";
+  paused: boolean;
+  memoryAuto: boolean;
+  profile: { name: string; email: string; city: string };
+  onboarded: boolean;
+}
+
+export interface RunnerStatus {
+  models: { provider: string; model: string; label: string }[];
+  services: Record<string, boolean>;
+  vault: string[];
+  browser: "local" | null;
+  search: string;
+}
+
+export interface AppState {
+  cases: CaseRow[];
+  approvals: { caseId: string; row: Row }[];
+  settings: Settings;
+  runner: RunnerStatus;
+}
+
+interface Conn {
+  url: string;
+  token: string;
+}
+
+async function connect(): Promise<Conn | { error: string }> {
+  if (isTauri) {
+    for (let i = 0; i < 40; i++) {
+      const info = await invoke<{ url?: string; token?: string; error?: string }>("runner_info");
+      if (info.error) return { error: info.error };
+      if (info.url && info.token) {
+        const ok = await fetch(`${info.url}/health`, { headers: { authorization: `Bearer ${info.token}` } })
+          .then((r) => r.ok)
+          .catch(() => false);
+        if (ok) return { url: info.url, token: info.token };
+      }
+      await new Promise((r) => setTimeout(r, 250));
+    }
+    return { error: "Reco's local runner didn't start. Quit and reopen the app." };
+  }
+  // Browser preview: a runner started with `pnpm --filter @reco/runner dev`.
+  return { url: import.meta.env.VITE_RUNNER_URL ?? "http://127.0.0.1:8788", token: import.meta.env.VITE_RUNNER_TOKEN ?? "dev" };
+}
+
+export class Api {
+  constructor(readonly conn: Conn) {}
+  private async req<T>(path: string, init?: RequestInit): Promise<T> {
+    const isForm = init?.body instanceof FormData;
+    const r = await fetch(this.conn.url + path, {
+      ...init,
+      headers: { authorization: `Bearer ${this.conn.token}`, ...(isForm ? {} : { "content-type": "application/json" }), ...(init?.headers ?? {}) },
+    });
+    const body = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(body.error ?? `Request failed (${r.status})`);
+    return body as T;
+  }
+  state = () => this.req<AppState>("/state");
+  createCase = (text: string, fileIds?: string[]) => this.req<CaseRow>("/cases", { method: "POST", body: JSON.stringify({ text, fileIds }) });
+  getCase = (id: string) => this.req<{ case: CaseRow; thread: Row[]; files: FileMeta[] }>(`/cases/${id}`);
+  patchCase = (id: string, patch: Partial<CaseRow>) => this.req<CaseRow>(`/cases/${id}`, { method: "PATCH", body: JSON.stringify(patch) });
+  deleteCase = (id: string) => this.req(`/cases/${id}`, { method: "DELETE" });
+  message = (id: string, text: string, fileIds?: string[]) =>
+    this.req<{ queued: boolean }>(`/cases/${id}/messages`, { method: "POST", body: JSON.stringify({ text, fileIds }) });
+  answer = (id: string, row: string, answer: string, fileIds?: string[]) =>
+    this.req(`/cases/${id}/rows/${row}/answer`, { method: "POST", body: JSON.stringify({ answer, fileIds }) });
+  decide = (id: string, row: string, approved: boolean, args?: Record<string, unknown>) =>
+    this.req(`/cases/${id}/rows/${row}/decide`, { method: "POST", body: JSON.stringify({ approved, args }) });
+  handBack = (id: string, row: string) => this.req(`/cases/${id}/rows/${row}/handback`, { method: "POST" });
+  upload = (files: File[], caseId?: string) => {
+    const form = new FormData();
+    if (caseId) form.append("caseId", caseId);
+    for (const f of files) form.append("file", f);
+    return this.req<FileMeta[]>("/files", { method: "POST", body: form });
+  };
+  file = (id: string) => this.req<FileMeta & { text: string }>(`/files/${id}`);
+  rawUrl = (id: string) => `${this.conn.url}/files/${id}/raw?token=${this.conn.token}`;
+  shotUrl = (caseId: string, v: number) => `${this.conn.url}/cases/${caseId}/shot?token=${this.conn.token}&v=${v}`;
+  memory = () => this.req<{ files: { path: string; content: string }[]; log: { at: string; path: string; by: string }[] }>("/memory");
+  saveMemory = (path: string, content: string) => this.req("/memory", { method: "PUT", body: JSON.stringify({ path, content }) });
+  deleteMemory = (path: string) => this.req(`/memory?path=${encodeURIComponent(path)}`, { method: "DELETE" });
+  patchSettings = (patch: Partial<Settings>) => this.req<Settings>("/settings", { method: "PATCH", body: JSON.stringify(patch) });
+  apps = () => this.req<{ id: string; toolkit: string; status: string }[]>("/apps");
+  connectApp = (toolkit: string) => this.req<{ id: string; redirectUrl: string | null }>(`/apps/${toolkit}/connect`, { method: "POST" });
+  disconnectApp = (id: string) => this.req(`/apps/${id}`, { method: "DELETE" });
+}
+
+interface Ctx {
+  api: Api | null;
+  error: string | null;
+  state: AppState | null;
+  refresh: () => Promise<void>;
+  /** Bumps when a case changes; case screens refetch on it. */
+  caseVersion: Record<string, number>;
+  /** Restart the runner so it picks up new keys. */
+  reload: () => Promise<void>;
+}
+
+const RunnerCtx = createContext<Ctx | null>(null);
+
+export function RunnerProvider({ children }: { children: ReactNode }) {
+  const [api, setApi] = useState<Api | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [state, setState] = useState<AppState | null>(null);
+  const [caseVersion, setCaseVersion] = useState<Record<string, number>>({});
+  const es = useRef<EventSource | null>(null);
+
+  const attach = useCallback(async (c: Conn) => {
+    const a = new Api(c);
+    setApi(a);
+    setError(null);
+    try {
+      setState(await a.state());
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    }
+    es.current?.close();
+    const src = new EventSource(`${c.url}/events?token=${c.token}`);
+    src.onmessage = (m) => {
+      try {
+        const e = JSON.parse(m.data) as { type: string; caseId?: string };
+        if (e.type === "case" && e.caseId) setCaseVersion((v) => ({ ...v, [e.caseId!]: (v[e.caseId!] ?? 0) + 1 }));
+        void a.state().then(setState).catch(() => {});
+      } catch {
+        /* ignore */
+      }
+    };
+    es.current = src;
+  }, []);
+
+  useEffect(() => {
+    void connect().then((c) => ("error" in c ? setError(c.error) : attach(c)));
+    return () => es.current?.close();
+  }, [attach]);
+
+  const value = useMemo<Ctx>(
+    () => ({
+      api,
+      error,
+      state,
+      caseVersion,
+      refresh: async () => {
+        if (api) setState(await api.state());
+      },
+      reload: async () => {
+        if (!isTauri) return;
+        await invoke("restart_runner");
+        const c = await connect();
+        if ("error" in c) setError(c.error);
+        else await attach(c);
+      },
+    }),
+    [api, error, state, caseVersion, attach],
+  );
+
+  return <RunnerCtx.Provider value={value}>{children}</RunnerCtx.Provider>;
+}
+
+export function useRunner() {
+  const c = useContext(RunnerCtx);
+  if (!c) throw new Error("useRunner outside RunnerProvider");
+  return c;
+}
+
+/** Live case detail that refetches whenever the runner reports a change. */
+export function useCase(id: string | undefined) {
+  const { api, caseVersion } = useRunner();
+  const [data, setData] = useState<{ case: CaseRow; thread: Row[]; files: FileMeta[] } | null>(null);
+  const [missing, setMissing] = useState(false);
+  const v = id ? caseVersion[id] ?? 0 : 0;
+  useEffect(() => {
+    if (!api || !id) return;
+    let live = true;
+    api
+      .getCase(id)
+      .then((d) => live && (setData(d), setMissing(false)))
+      .catch(() => live && setMissing(true));
+    return () => {
+      live = false;
+    };
+  }, [api, id, v]);
+  return { data, missing, reload: () => id && api?.getCase(id).then(setData) };
+}
+
+export const pendingOf = (state: AppState | null) => state?.approvals ?? [];

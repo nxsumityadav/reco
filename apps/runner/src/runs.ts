@@ -1,0 +1,512 @@
+import { join } from "node:path";
+import { AIMessage, type BaseMessage } from "@langchain/core/messages";
+import { tool, type StructuredToolInterface } from "@langchain/core/tools";
+import { Command } from "@langchain/langgraph";
+import {
+  buildCaseGraph,
+  builtInTools,
+  composioTools,
+  createModel,
+  createSearch,
+  memoryVault,
+  type GuardedTool,
+  type ModelConfig,
+  type Pause,
+  type Resume,
+  type Services,
+} from "@reco/agent";
+import { z } from "zod";
+import { localBrowser, findAgentBrowser } from "./browser";
+import { FileSaver } from "./saver";
+import type { CaseRow, Source, Store, ThreadRow, ToolStepRow } from "./store";
+
+export interface Secrets {
+  models: (ModelConfig & { label?: string })[];
+  services: Partial<Record<"composio" | "tinyfish" | "firecrawl" | "tavily" | "exa" | "brave" | "browserbase" | "steel", string>>;
+  vault: Partial<Record<"email" | "phone" | "address" | "pin_code", string>>;
+}
+
+export const LOCAL_USER = "reco-local-user";
+
+type Emit = (e: { type: "case" | "state"; caseId?: string }) => void;
+
+const toolLabel: Record<string, { kind: string; label: string; detail?: (a: Record<string, unknown>) => string | undefined }> = {
+  memory_view: { kind: "memory", label: "Read memory" },
+  memory_write: { kind: "memory", label: "Saved to memory", detail: (a) => String(a.path) },
+  load_skill: { kind: "memory", label: "Loaded a playbook", detail: (a) => String(a.name) },
+  case_files: { kind: "file", label: "Read the case files" },
+  create_artifact: { kind: "artifact", label: "Wrote a draft", detail: (a) => String(a.name) },
+  brand_lookup: { kind: "cases", label: "Looked up the brand", detail: (a) => String(a.name) },
+  brand_update: { kind: "cases", label: "Saved a brand contact", detail: (a) => `${a.name}: ${a.field}` },
+  web_search: { kind: "search", label: "Searched the web", detail: (a) => String(a.query) },
+  browser_open: { kind: "browser", label: "Opened a page", detail: (a) => hostOf(String(a.url)) },
+  browser_fill: { kind: "browser", label: "Filled a field" },
+  browser_click: { kind: "browser", label: "Clicked" },
+  browser_upload: { kind: "browser", label: "Attached a file" },
+  browser_submit: { kind: "browser", label: "Submitted the form" },
+  case_update: { kind: "cases", label: "Updated the case" },
+  GMAIL_FETCH_EMAILS: { kind: "gmail", label: "Searched Gmail", detail: (a) => (a.query ? String(a.query) : undefined) },
+  GMAIL_FETCH_MESSAGE_BY_THREAD_ID: { kind: "gmail", label: "Read an email thread" },
+  GMAIL_GET_ATTACHMENT: { kind: "gmail", label: "Read an attachment" },
+  GMAIL_SEND_EMAIL: { kind: "gmail", label: "Sent an email", detail: (a) => String(a.recipient_email ?? "") },
+  GMAIL_REPLY_TO_THREAD: { kind: "gmail", label: "Replied to an email" },
+  GMAIL_CREATE_EMAIL_DRAFT: { kind: "gmail", label: "Drafted an email" },
+};
+
+function hostOf(u: string) {
+  try {
+    return new URL(u).hostname.replace(/^www\./, "");
+  } catch {
+    return u;
+  }
+}
+
+function textOf(m: BaseMessage): string {
+  const c = m.content;
+  if (typeof c === "string") return c;
+  return c.map((p) => (typeof p === "string" ? p : "text" in p && typeof p.text === "string" ? p.text : "")).join("");
+}
+
+/** Split "…body…\n\nSources:\n1. Invoice.pdf\n2. https://…" into text and sources. */
+function splitSources(text: string): { text: string; sources?: Source[] } {
+  const m = text.match(/\n\s*\**sources?\**:?\s*\n([\s\S]+)$/i);
+  if (!m) return { text: text.trim() };
+  const sources = m[1]
+    .split("\n")
+    .map((l) => l.replace(/^\s*(?:[-*]|\[?\d+\]?[.)]?)\s*/, "").trim())
+    .filter(Boolean)
+    .map((l) => {
+      const url = l.match(/https?:\/\/\S+/)?.[0]?.replace(/[).,]+$/, "");
+      return { title: l.replace(url ?? "", "").replace(/[—–-]\s*$/, "").trim() || url || l, url };
+    });
+  return { text: text.slice(0, m.index).trim(), sources };
+}
+
+const channelOf = (toolName: string): ThreadRow extends infer _ ? "email" | "x" | "linkedin" | "reddit" | "browser" | "other" : never => {
+  if (toolName.startsWith("GMAIL")) return "email";
+  if (toolName.startsWith("TWITTER")) return "x";
+  if (toolName.startsWith("LINKEDIN")) return "linkedin";
+  if (toolName.startsWith("REDDIT")) return "reddit";
+  if (toolName.startsWith("browser_")) return "browser";
+  return "other";
+};
+
+const approvalTitle = (toolName: string) =>
+  ({
+    GMAIL_SEND_EMAIL: "Send email",
+    GMAIL_REPLY_TO_THREAD: "Reply by email",
+    TWITTER_CREATION_OF_A_POST: "Post on X",
+    LINKEDIN_CREATE_LINKED_IN_POST: "Post on LinkedIn",
+    REDDIT_CREATE_REDDIT_POST: "Post on Reddit",
+    browser_submit: "Submit form",
+    browser_upload: "Attach a file to the form",
+    memory_write: "Save to memory",
+    brand_update: "Save a brand contact",
+    request_handoff: "Your turn in the browser",
+  })[toolName] ?? toolName.replace(/_/g, " ").toLowerCase();
+
+export class Runner {
+  private saver: FileSaver;
+  private running = new Set<string>();
+  private queue = new Map<string, Resume | { message: string }[]>();
+  private composio: GuardedTool[] | null = null;
+
+  constructor(
+    private store: Store,
+    private secrets: Secrets,
+    private emit: Emit,
+  ) {
+    this.saver = new FileSaver(store.p("checkpoints.json"));
+  }
+
+  status() {
+    return {
+      models: this.secrets.models.map((m) => ({ provider: m.provider, model: m.model, label: m.label ?? m.provider })),
+      services: Object.fromEntries(Object.entries(this.secrets.services).map(([k, v]) => [k, !!v])),
+      vault: Object.keys(this.secrets.vault).filter((k) => this.secrets.vault[k as keyof Secrets["vault"]]),
+      browser: findAgentBrowser() ? "local" : null,
+      search: this.searchProvider(),
+    };
+  }
+
+  /** First search provider with a key, else Firecrawl's keyless mode. */
+  private searchProvider(): "tinyfish" | "tavily" | "exa" | "brave" | "firecrawl" {
+    return (["tinyfish", "tavily", "exa", "brave"] as const).find((p) => this.secrets.services[p]) ?? "firecrawl";
+  }
+
+  private services(caseId: string): Services {
+    const s = this.store;
+    const search = createSearch({ provider: this.searchProvider(), apiKey: this.secrets.services[this.searchProvider()] });
+
+    return {
+      brands: {
+        list: async () => s.brands(),
+        update: async (name, field, contact) => s.saveBrands(s.brands().map((b) => (b.name === name ? { ...b, [field]: contact } : b))),
+      },
+      memory: {
+        list: async () => s.memory(),
+        write: async (_u, path, content, by) => {
+          s.writeMemory(path, content, by);
+          this.emit({ type: "state" });
+        },
+      },
+      cases: {
+        get: async (id) => {
+          const c = s.case(id)!;
+          return { id, userId: LOCAL_USER, title: c.title, brand: c.brand, kind: c.kind, status: c.status, stage: c.stage, orderRef: c.orderRef, allowedRecipients: c.allowedRecipients, allowedDomains: c.allowedDomains };
+        },
+        pastSummaries: async (_u, exclude) =>
+          s
+            .cases()
+            .filter((c) => c.id !== exclude)
+            .slice(0, 12)
+            .map((c) => `- ${c.title} (${c.brand}, ${c.status})`)
+            .join("\n"),
+        brief: async (id) =>
+          s
+            .thread(id)
+            .filter((r) => r.type === "user" || r.type === "agent" || (r.type === "question" && r.answer))
+            .slice(-12)
+            .map((r) => (r.type === "user" ? `User: ${r.text}` : r.type === "agent" ? `Reco: ${r.text}` : r.type === "question" ? `Q: ${r.question} → ${r.answer}` : ""))
+            .join("\n"),
+        sentToday: async (id) => s.sentToday(id),
+      },
+      files: {
+        list: async (id) => s.files(id).map((f) => ({ id: f.id, name: f.name, origin: f.origin, text: f.text, path: s.p(f.path) })),
+      },
+      artifacts: {
+        create: async (id, a) => {
+          const f = s.addFile(id, a.name.endsWith(".md") ? a.name : `${a.name}.md`, Buffer.from(a.content), {
+            kind: a.kind === "email" ? "email" : a.kind === "post" ? "post" : a.kind === "form" ? "form" : "doc",
+            origin: "reco",
+            text: a.content,
+          });
+          s.push(id, { type: "artifact", fileId: f.id, name: a.name });
+          this.emit({ type: "case", caseId: id });
+          return { id: f.id };
+        },
+      },
+      events: { log: async (id, kind, body) => s.audit(id, kind, body) },
+      search,
+      browser: findAgentBrowser()
+        ? {
+            start: async (id) => {
+              const row = s.push(id, { type: "browser", site: "", status: "live", steps: [] });
+              this.emit({ type: "case", caseId: id });
+              return localBrowser(id, s.p("shots"), (_file, url) => {
+                s.updateRow(id, row.id, { site: hostOf(url) } as Partial<ThreadRow>);
+                this.emit({ type: "case", caseId: id });
+              });
+            },
+          }
+        : null,
+      settings: {
+        get: async () => {
+          const st = s.settings();
+          const c = s.case(caseId);
+          return { userName: st.profile.name || "the customer", mode: st.mode, paused: st.paused || !!c?.paused, memoryAuto: st.memoryAuto };
+        },
+      },
+    };
+  }
+
+  /** Lets the model name the case and keep its facts current. Only touches this case. */
+  private caseTool(caseId: string): GuardedTool {
+    return {
+      effect: "draft",
+      tool: tool(
+        async (a) => {
+          const patch: Partial<CaseRow> = {};
+          if (a.title) patch.title = a.title;
+          if (a.brand) {
+            patch.brand = a.brand;
+            const b = this.store.brands().find((x) => x.name.toLowerCase().startsWith(a.brand!.toLowerCase().split(" ")[0]));
+            if (b) patch.allowedDomains = b.domains;
+          }
+          if (a.kind) patch.kind = a.kind;
+          if (a.order_ref) patch.orderRef = a.order_ref;
+          if (a.amount) patch.amount = a.amount;
+          if (a.stage !== undefined) patch.stage = a.stage;
+          if (a.next_check_in_hours) patch.nextCheckAt = new Date(Date.now() + a.next_check_in_hours * 3600_000).toISOString();
+          if (a.resolved) patch.status = "resolved";
+          this.store.patchCase(caseId, patch);
+          this.emit({ type: "state" });
+          return "Case updated.";
+        },
+        {
+          name: "case_update",
+          description:
+            "Set this case's title (short, e.g. 'Samsung TV warranty claim'), brand, kind, order number, amount (with ₹), escalation stage (0 support, 1 grievance officer, 2 public post, 3 consumer helpline, 4 e-Daakhil), when to check again, or mark it resolved once the user confirms.",
+          schema: z.object({
+            title: z.string().max(60).optional(),
+            brand: z.string().max(60).optional(),
+            kind: z.enum(["Warranty", "Refund", "Cancellation", "Replacement", "Other"]).optional(),
+            order_ref: z.string().max(60).optional(),
+            amount: z.string().max(30).optional(),
+            stage: z.number().int().min(0).max(4).optional(),
+            next_check_in_hours: z.number().min(1).max(24 * 30).optional(),
+            resolved: z.boolean().optional(),
+          }),
+        },
+      ),
+    };
+  }
+
+  private async tools(caseId: string): Promise<GuardedTool[]> {
+    const scope = { userId: LOCAL_USER, caseId, services: this.services(caseId), browser: { session: null } };
+    const list = [...builtInTools(scope), this.caseTool(caseId)];
+    if (this.secrets.services.composio) {
+      try {
+        this.composio ??= await composioTools(this.secrets.services.composio, LOCAL_USER);
+        list.push(...this.composio);
+      } catch (e) {
+        this.store.push(caseId, { type: "notice", tone: "error", text: `Couldn't load your apps from Composio: ${(e as Error).message}` });
+      }
+    }
+    return list.map((g) => this.timed(caseId, g));
+  }
+
+  private stepsRow = new Map<string, string>(); // caseId -> current "tools" row id
+
+  /** Wraps a tool so each call shows up, timed, in the case's reasoning block. */
+  private timed(caseId: string, g: GuardedTool): GuardedTool {
+    const original = g.tool;
+    const meta = toolLabel[original.name];
+    if (original.name === "ask_user" || original.name === "request_handoff") return g;
+    const wrapped = tool(
+      async (args: Record<string, unknown>) => {
+        const step: ToolStepRow = {
+          kind: meta?.kind ?? "mcp",
+          label: meta?.label ?? original.name.replace(/_/g, " ").toLowerCase(),
+          detail: meta?.detail?.(args)?.slice(0, 80),
+          running: true,
+        };
+        let rowId = this.stepsRow.get(caseId);
+        if (!rowId) {
+          rowId = this.store.push(caseId, { type: "tools", title: "Working", steps: [] }).id;
+          this.stepsRow.set(caseId, rowId);
+        }
+        const row = this.store.thread(caseId).find((r) => r.id === rowId) as Extract<ThreadRow, { type: "tools" }>;
+        const steps = [...row.steps, step];
+        this.store.updateRow(caseId, rowId, { steps } as Partial<ThreadRow>);
+        this.emit({ type: "case", caseId });
+        const t0 = Date.now();
+        try {
+          return await original.invoke(args);
+        } finally {
+          const now = this.store.thread(caseId).find((r) => r.id === rowId) as Extract<ThreadRow, { type: "tools" }>;
+          const done = now.steps.map((s, i) => (i === steps.length - 1 ? { ...s, running: false, secs: Math.round((Date.now() - t0) / 100) / 10 } : s));
+          this.store.updateRow(caseId, rowId!, { steps: done } as Partial<ThreadRow>);
+          this.emit({ type: "case", caseId });
+        }
+      },
+      { name: original.name, description: original.description, schema: (original as StructuredToolInterface).schema as z.ZodObject<z.ZodRawShape> },
+    );
+    return { ...g, tool: wrapped };
+  }
+
+  private model(c: CaseRow) {
+    const m = this.secrets.models.find((x) => x.provider === c.model) ?? this.secrets.models[0];
+    if (!m) return null;
+    return createModel(m);
+  }
+
+  /** Start a new case from the user's first message. */
+  createCase(text: string, fileIds: string[] = []): CaseRow {
+    const now = new Date().toISOString();
+    const c: CaseRow = {
+      id: crypto.randomUUID().slice(0, 12),
+      title: text.split(/[.\n]/)[0].slice(0, 60) || "New case",
+      brand: "",
+      kind: "Other",
+      status: "working",
+      stage: 0,
+      allowedRecipients: [],
+      allowedDomains: [],
+      createdAt: now,
+      updatedAt: now,
+    };
+    this.store.saveCase(c);
+    for (const f of fileIds) this.reassignFile(f, c.id);
+    this.store.push(c.id, { type: "user", text, fileIds });
+    this.emit({ type: "state" });
+    void this.run(c.id, { message: text });
+    return c;
+  }
+
+  private reassignFile(fileId: string, caseId: string) {
+    this.store.moveFile(fileId, caseId);
+  }
+
+  message(caseId: string, text: string, fileIds: string[] = []) {
+    for (const f of fileIds) this.reassignFile(f, caseId);
+    this.store.push(caseId, { type: "user", text, fileIds });
+    this.emit({ type: "case", caseId });
+    if (this.running.has(caseId)) {
+      const q = (this.queue.get(caseId) as { message: string }[] | undefined) ?? [];
+      this.queue.set(caseId, [...q, { message: text }]);
+      return { queued: true };
+    }
+    void this.run(caseId, { message: text });
+    return { queued: false };
+  }
+
+  answer(caseId: string, rowId: string, answer: string, fileIds: string[] = []) {
+    this.store.updateRow(caseId, rowId, { answer, status: "answered" } as Partial<ThreadRow>);
+    for (const f of fileIds) this.reassignFile(f, caseId);
+    void this.run(caseId, { resume: { answer, fileIds } });
+  }
+
+  decide(caseId: string, rowId: string, approved: boolean, args?: Record<string, unknown>) {
+    const row = this.store.thread(caseId).find((r) => r.id === rowId);
+    if (!row || row.type !== "approval" || row.status !== "pending") throw new Error("Nothing to approve");
+    this.store.updateRow(caseId, rowId, { status: approved ? "approved" : "declined", ...(args ? { args } : {}) } as Partial<ThreadRow>);
+    // An approved email pins its recipients to the case, so follow-ups to them don't ask again.
+    if (approved && row.channel === "email") {
+      const to = [args?.recipient_email ?? row.args.recipient_email].filter(Boolean).map(String);
+      const c = this.store.case(caseId)!;
+      this.store.patchCase(caseId, { allowedRecipients: [...new Set([...c.allowedRecipients, ...to])] });
+    }
+    if (approved && row.channel === "browser" && typeof row.args.page_url === "string") {
+      const c = this.store.case(caseId)!;
+      this.store.patchCase(caseId, { allowedDomains: [...new Set([...c.allowedDomains, hostOf(row.args.page_url)])] });
+    }
+    void this.run(caseId, { resume: { approved, args } });
+  }
+
+  handBack(caseId: string, rowId: string) {
+    this.store.updateRow(caseId, rowId, { status: "done" } as Partial<ThreadRow>);
+    void this.run(caseId, { resume: { handedBack: true } });
+  }
+
+  /** Periodic wake-up: cases whose next check is due run again. */
+  tick() {
+    const now = new Date().toISOString();
+    for (const c of this.store.cases()) {
+      if (c.status === "waiting" && c.nextCheckAt && c.nextCheckAt <= now && !this.running.has(c.id)) {
+        this.store.patchCase(c.id, { nextCheckAt: undefined });
+        void this.run(c.id, { message: "Scheduled check: see if the brand has replied, and take the next step." });
+      }
+    }
+  }
+
+  private async run(caseId: string, input: { message: string } | { resume: Resume }) {
+    if (this.running.has(caseId)) return;
+    const c = this.store.case(caseId);
+    if (!c) return;
+    const model = this.model(c);
+    if (!model) {
+      this.store.push(caseId, { type: "notice", tone: "error", text: "Add an AI model in Settings → Models to start." });
+      this.store.patchCase(caseId, { status: "needs_you" });
+      this.emit({ type: "state" });
+      return;
+    }
+
+    this.running.add(caseId);
+    this.store.patchCase(caseId, { status: "working" });
+    this.emit({ type: "state" });
+    this.stepsRow.delete(caseId);
+
+    try {
+      const graph = buildCaseGraph({
+        model,
+        tools: await this.tools(caseId),
+        services: this.services(caseId),
+        checkpointer: this.saver,
+        vault: memoryVault(this.secrets.vault),
+        testingLocks: true,
+      });
+      const cfg = { configurable: { thread_id: caseId }, recursionLimit: 80 };
+      const before = (await graph.getState(cfg)).values?.messages?.length ?? 0;
+      const payload =
+        "resume" in input
+          ? new Command({ resume: input.resume })
+          : { userId: LOCAL_USER, caseId, messages: [{ role: "user", content: input.message }] };
+
+      await graph.invoke(payload as never, cfg);
+
+      const st = await graph.getState(cfg);
+      const msgs = (st.values.messages ?? []) as BaseMessage[];
+      for (const m of msgs.slice(before)) {
+        if (m instanceof AIMessage || m.getType?.() === "ai") {
+          const t = textOf(m).trim();
+          if (t) this.store.push(caseId, { type: "agent", ...splitSources(t) });
+        }
+      }
+
+      const pauses = st.tasks.flatMap((t) => t.interrupts.map((i) => i.value as Pause));
+      const p = pauses[0];
+      if (p?.type === "question") {
+        this.store.push(caseId, { type: "question", question: p.question, why: p.why, options: p.options, acceptFiles: p.acceptFiles, status: "pending" });
+      } else if (p?.type === "approval") {
+        this.store.push(caseId, { type: "approval", tool: p.tool, channel: channelOf(p.tool), title: approvalTitle(p.tool), args: p.args, reason: p.reason, status: "pending" });
+      } else if (p?.type === "handoff") {
+        this.store.push(caseId, { type: "handoff", reason: p.reason, status: "pending" });
+      }
+
+      const now = this.store.case(caseId)!;
+      if (now.status !== "resolved") this.store.patchCase(caseId, { status: p ? "needs_you" : "waiting" });
+    } catch (e) {
+      const msg = (e as Error).message ?? String(e);
+      this.store.push(caseId, { type: "notice", tone: "error", text: friendlyError(msg) });
+      this.store.patchCase(caseId, { status: "needs_you" });
+    } finally {
+      const rowId = this.stepsRow.get(caseId);
+      if (rowId) {
+        const row = this.store.thread(caseId).find((r) => r.id === rowId) as Extract<ThreadRow, { type: "tools" }> | undefined;
+        if (row) this.store.updateRow(caseId, rowId, { title: row.steps.length > 1 ? "Gathered context" : row.steps[0]?.label ?? "Worked" } as Partial<ThreadRow>);
+      }
+      this.running.delete(caseId);
+      this.emit({ type: "state" });
+      this.emit({ type: "case", caseId });
+      const q = this.queue.get(caseId) as { message: string }[] | undefined;
+      if (q?.length) {
+        const [next, ...rest] = q;
+        this.queue.set(caseId, rest);
+        void this.run(caseId, next);
+      }
+    }
+  }
+
+  isRunning(caseId: string) {
+    return this.running.has(caseId);
+  }
+
+  async connect(toolkit: string) {
+    const key = this.secrets.services.composio;
+    if (!key) throw new Error("Add your Composio key first");
+    const { Composio } = await import("@composio/core");
+    const composio = new Composio({ apiKey: key });
+    const req = await composio.toolkits.authorize(LOCAL_USER, toolkit);
+    this.composio = null; // reload tools after connecting
+    return { id: req.id, redirectUrl: req.redirectUrl ?? null };
+  }
+
+  async connections() {
+    const key = this.secrets.services.composio;
+    if (!key) return [];
+    const { Composio } = await import("@composio/core");
+    const composio = new Composio({ apiKey: key });
+    const res = await composio.connectedAccounts.list({ userIds: [LOCAL_USER] });
+    return (res.items ?? []).map((a) => ({ id: a.id, toolkit: a.toolkit?.slug ?? "", status: a.status }));
+  }
+
+  async disconnect(id: string) {
+    const key = this.secrets.services.composio;
+    if (!key) return;
+    const { Composio } = await import("@composio/core");
+    await new Composio({ apiKey: key }).connectedAccounts.delete(id);
+    this.composio = null;
+  }
+
+  shot(caseId: string) {
+    return join(this.store.p("shots"), `${caseId}.png`);
+  }
+}
+
+function friendlyError(msg: string) {
+  if (/401|invalid.*key|unauthori/i.test(msg)) return "The AI model rejected the key. Check it in Settings → Models.";
+  if (/429|rate.?limit|quota/i.test(msg)) return "The AI model is rate-limiting right now. Reco will try again on the next check.";
+  if (/ENOTFOUND|ECONNREFUSED|fetch failed|network/i.test(msg)) return "Couldn't reach the internet. Reco will try again on the next check.";
+  return `Something went wrong: ${msg.slice(0, 300)}`;
+}

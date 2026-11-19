@@ -1,0 +1,328 @@
+import {
+  ArrowExpandIcon,
+  ArrowRight01Icon,
+  Attachment01Icon,
+  Brain02Icon,
+  BrowserIcon,
+  Cancel01Icon,
+  File01Icon,
+  FolderOpenIcon,
+  Globe02Icon,
+  Loading03Icon,
+  LockIcon,
+  Mail01Icon,
+  McpServerIcon,
+  PencilEdit02Icon,
+  Tick02Icon,
+} from "@hugeicons/core-free-icons";
+import { useRef, useState } from "react";
+import { toast } from "sonner";
+import { fileIcon } from "@/components/file-preview";
+import { Icon, type IconData } from "@/components/icon";
+import { Button } from "@/components/ui/button";
+import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
+import { errorText } from "@/lib/native";
+import { useRunner, type FileMeta, type Row } from "@/lib/runner";
+import { cn } from "@/lib/utils";
+
+const toolIcon: Record<string, IconData> = {
+  gmail: Mail01Icon,
+  file: File01Icon,
+  memory: Brain02Icon,
+  search: Globe02Icon,
+  browser: BrowserIcon,
+  cases: FolderOpenIcon,
+  artifact: PencilEdit02Icon,
+  mcp: McpServerIcon,
+};
+
+function fmtSecs(n: number) {
+  return n < 60 ? `${n < 10 ? n.toFixed(1) : Math.round(n)}s` : `${Math.floor(n / 60)}m ${Math.round(n % 60)}s`;
+}
+
+/** What Reco did before answering. Live while it runs, collapsed after. */
+export function ToolsBlock({ row }: { row: Extract<Row, { type: "tools" }> }) {
+  const running = row.steps.some((s) => s.running);
+  const [open, setOpen] = useState(false);
+  const total = row.steps.reduce((t, s) => t + (s.secs ?? 0), 0);
+  const show = open || running;
+  const current = row.steps.find((s) => s.running);
+
+  return (
+    <div className="pl-9">
+      <button
+        type="button"
+        onClick={() => setOpen(!open)}
+        aria-expanded={show}
+        className="group flex items-center gap-2 text-[13px] text-muted-foreground transition-colors hover:text-foreground"
+      >
+        {running ? (
+          <span className="bg-gradient-to-r from-muted-foreground via-foreground to-muted-foreground bg-[length:200%_100%] bg-clip-text text-transparent [animation:reco-shimmer_2s_linear_infinite]">
+            {current?.label ?? "Working"}…
+          </span>
+        ) : (
+          <span>{row.title}</span>
+        )}
+        {!running && total > 0 && <span className="text-muted-foreground/70 tabular-nums">{fmtSecs(total)}</span>}
+        <Icon icon={ArrowRight01Icon} className={cn("size-3 transition-transform duration-200", show && "rotate-90")} />
+      </button>
+      <div className={cn("grid transition-[grid-template-rows,opacity] duration-200 ease-out", show ? "grid-rows-[1fr] opacity-100" : "grid-rows-[0fr] opacity-0")}>
+        <div className="overflow-hidden">
+          <ol className="grid gap-2.5 pt-3 pb-1">
+            {row.steps.map((s, i) => (
+              <li key={i} className="flex items-center gap-2 text-[13px]">
+                <Icon icon={s.running ? Loading03Icon : (toolIcon[s.kind] ?? McpServerIcon)} className={cn("size-3.5 text-muted-foreground", s.running && "animate-spin")} />
+                <span className="text-foreground/85">{s.label}</span>
+                {s.detail && <span className="min-w-0 truncate text-muted-foreground">{s.detail}</span>}
+                {s.secs !== undefined && <span className="ml-auto flex-none pl-3 text-[12px] text-muted-foreground/70 tabular-nums">{fmtSecs(s.secs)}</span>}
+              </li>
+            ))}
+          </ol>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/** Reco asks before it guesses. Just the question, its choices, and an upload when it needs a document. */
+export function QuestionCard({ caseId, row }: { caseId: string; row: Extract<Row, { type: "question" }> }) {
+  const { api } = useRunner();
+  const [other, setOther] = useState("");
+  const [files, setFiles] = useState<FileMeta[]>([]);
+  const [busy, setBusy] = useState(false);
+  const input = useRef<HTMLInputElement>(null);
+  const answered = row.status === "answered";
+
+  const send = async (answer: string) => {
+    if (!api || busy) return;
+    setBusy(true);
+    try {
+      await api.answer(caseId, row.id, answer, files.map((f) => f.id));
+    } catch (e) {
+      toast.error(errorText(e));
+      setBusy(false);
+    }
+  };
+
+  const upload = async (list: FileList | null) => {
+    if (!api || !list?.length) return;
+    try {
+      const up = await api.upload([...list], caseId);
+      setFiles((f) => [...f, ...up]);
+    } catch (e) {
+      toast.error(errorText(e));
+    }
+  };
+
+  return (
+    <div className="pl-9">
+      <div className="text-[15px] font-medium">{row.question}</div>
+      <div className="mt-0.5 text-[13px] text-muted-foreground">{row.why}</div>
+      <div className="mt-3 grid gap-0.5" role="radiogroup" aria-label={row.question}>
+        {row.options.map((o) => {
+          const picked = row.answer === o;
+          return (
+            <button
+              key={o}
+              type="button"
+              role="radio"
+              aria-checked={picked}
+              disabled={answered || busy}
+              onClick={() => send(o)}
+              className={cn(
+                "group flex w-fit items-center gap-3 py-1.5 text-left text-[14px] transition-colors",
+                picked ? "font-medium text-foreground" : answered ? "text-muted-foreground/60" : "text-foreground/85 hover:text-foreground",
+              )}
+            >
+              <span
+                className={cn(
+                  "relative inline-flex size-[18px] flex-none items-center justify-center rounded-full transition-all duration-200",
+                  picked ? "bg-primary" : "shadow-[inset_0_0_0_1.5px_color-mix(in_oklch,var(--foreground)_28%,transparent)] group-hover:shadow-[inset_0_0_0_1.5px_var(--primary)]",
+                )}
+              >
+                {picked && <span className="pop size-[7px] rounded-full bg-white" />}
+              </span>
+              {o}
+            </button>
+          );
+        })}
+        {!answered && (
+          <form
+            className="flex items-center gap-3 py-1.5"
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (other.trim() || files.length) void send(other.trim() || "Here are the files.");
+            }}
+          >
+            <span className="inline-flex size-[18px] flex-none rounded-full shadow-[inset_0_0_0_1.5px_color-mix(in_oklch,var(--foreground)_18%,transparent)]" />
+            <input
+              value={other}
+              onChange={(e) => setOther(e.target.value)}
+              placeholder={row.options.length ? "Something else" : "Type your answer"}
+              className="h-7 min-w-0 flex-1 bg-transparent text-[14px] outline-none placeholder:text-muted-foreground"
+            />
+          </form>
+        )}
+        {answered && row.answer && !row.options.includes(row.answer) && <div className="py-1.5 text-[14px] font-medium">{row.answer}</div>}
+      </div>
+
+      {row.acceptFiles && !answered && (
+        <div className="mt-2 flex flex-wrap items-center gap-2">
+          {files.map((f) => (
+            <span key={f.id} className="inline-flex items-center gap-1.5 rounded-lg bg-secondary px-2.5 py-1 text-[12px]">
+              <Icon icon={fileIcon[f.kind]} className="size-3.5 text-muted-foreground" />
+              {f.name}
+            </span>
+          ))}
+          <input ref={input} type="file" multiple hidden accept=".pdf,image/*,.txt,.eml" onChange={(e) => void upload(e.target.files)} />
+          <Button variant="outline" size="sm" onClick={() => input.current?.click()}>
+            <Icon icon={Attachment01Icon} className="size-3.5" />
+            Upload a file
+          </Button>
+          {files.length > 0 && (
+            <Button size="sm" disabled={busy} onClick={() => send(other.trim() || "Here are the files.")}>
+              Send
+            </Button>
+          )}
+        </div>
+      )}
+      {answered && <div className="arrive mt-2 text-[12px] text-muted-foreground">Saved to this case</div>}
+    </div>
+  );
+}
+
+/** A document Reco wrote. Opens the preview. */
+export function ArtifactCard({ row, onOpen }: { row: Extract<Row, { type: "artifact" }>; onOpen: () => void }) {
+  return (
+    <div className="pl-9">
+      <button
+        type="button"
+        onClick={onOpen}
+        className="lift group flex w-full max-w-[420px] items-center gap-3 rounded-2xl bg-card p-3 text-left ring-1 ring-border/70"
+      >
+        <span className="inline-flex size-10 flex-none items-center justify-center rounded-lg bg-secondary text-foreground">
+          <Icon icon={fileIcon.doc} className="size-[18px]" />
+        </span>
+        <span className="min-w-0 flex-1 leading-tight">
+          <span className="block truncate text-[14px] font-medium">{row.name}</span>
+          <span className="mt-0.5 block truncate text-xs text-muted-foreground">{row.caption ?? "Draft by Reco"}</span>
+        </span>
+        <Icon icon={ArrowRight01Icon} className="size-4 text-muted-foreground transition-transform group-hover:translate-x-0.5" />
+      </button>
+    </div>
+  );
+}
+
+/** The browser Reco is using on this Mac: a live screenshot, full size on demand. */
+export function BrowserCard({
+  caseId,
+  row,
+  version,
+  onOpen,
+}: {
+  caseId: string;
+  row: Extract<Row, { type: "browser" }>;
+  version: number;
+  onOpen: () => void;
+}) {
+  const { api } = useRunner();
+  const [failed, setFailed] = useState(false);
+  return (
+    <div className="sm:pl-9">
+      <div className="overflow-hidden rounded-2xl bg-card ring-1 ring-border/70">
+        <div className="flex items-center gap-2.5 px-4 pt-3.5 pb-3">
+          <span className="inline-flex size-6 items-center justify-center rounded-lg bg-secondary">
+            <Icon icon={BrowserIcon} className="size-3.5" />
+          </span>
+          <div className="min-w-0 flex-1 leading-tight">
+            <div className="truncate text-[13px] font-medium">Browser</div>
+            <div className="flex items-center gap-1 truncate text-[12px] text-muted-foreground">
+              {row.site && <Icon icon={LockIcon} className="size-3" />}
+              {row.site || "Starting…"}
+            </div>
+          </div>
+        </div>
+        <button type="button" onClick={onOpen} className="group relative mx-3 mb-3 block w-[calc(100%-1.5rem)] overflow-hidden rounded-xl bg-background ring-1 ring-border/60" aria-label="Open browser">
+          {api && !failed ? (
+            <img src={api.shotUrl(caseId, version)} alt="" onError={() => setFailed(true)} onLoad={() => setFailed(false)} className="block max-h-[220px] w-full object-cover object-top" />
+          ) : (
+            <div className="flex h-[140px] items-center justify-center text-[12px] text-muted-foreground">Waiting for the first page…</div>
+          )}
+          <span className="absolute inset-0 flex items-center justify-center opacity-0 transition-opacity group-hover:bg-background/30 group-hover:opacity-100">
+            <span className="glass inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-[12px] font-medium">
+              <Icon icon={ArrowExpandIcon} className="size-3.5" />
+              Open
+            </span>
+          </span>
+        </button>
+      </div>
+    </div>
+  );
+}
+
+export function BrowserFull({ caseId, open, version, site, onClose, onDock }: { caseId: string; open: boolean; version: number; site: string; onClose: () => void; onDock: () => void }) {
+  const { api } = useRunner();
+  return (
+    <Dialog open={open} onOpenChange={(o) => !o && onClose()}>
+      <DialogContent className="flex h-[min(780px,88svh)] flex-col gap-0 overflow-hidden p-0 sm:max-w-[min(1100px,94vw)]" showCloseButton={false}>
+        <DialogTitle className="sr-only">Browser</DialogTitle>
+        <div className="flex flex-none items-center gap-2 bg-secondary/60 px-3 py-2.5">
+          <div className="flex h-8 min-w-0 flex-1 items-center gap-2 rounded-lg bg-background px-3 text-[13px] text-muted-foreground">
+            <Icon icon={LockIcon} className="size-3.5" />
+            <span className="truncate">{site || "Starting…"}</span>
+          </div>
+          <Button variant="ghost" size="sm" className="text-muted-foreground" onClick={onDock}>
+            Dock to side
+          </Button>
+          <Button variant="ghost" size="icon-sm" className="text-muted-foreground" onClick={onClose} aria-label="Close">
+            <Icon icon={Cancel01Icon} />
+          </Button>
+        </div>
+        <div className="min-h-0 flex-1 overflow-auto bg-background">
+          {api && <img src={api.shotUrl(caseId, version)} alt="" className="mx-auto block max-w-full" />}
+        </div>
+        <div className="flex-none px-4 py-2.5 text-center text-[12px] text-muted-foreground">
+          Reco is using a Chrome window on this Mac. Click into it any time to take control.
+        </div>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+export function BrowserDocked({ caseId, version, site, onExpand }: { caseId: string; version: number; site: string; onExpand: () => void }) {
+  const { api } = useRunner();
+  return (
+    <div className="flex flex-col gap-3 px-3 pt-1 pb-4">
+      <div className="flex items-center gap-2 px-1">
+        <span className="min-w-0 flex-1 truncate text-[12px] text-muted-foreground">{site || "Starting…"}</span>
+        <Button variant="ghost" size="icon-sm" className="text-muted-foreground" onClick={onExpand} aria-label="Open full size">
+          <Icon icon={ArrowExpandIcon} />
+        </Button>
+      </div>
+      <div className="overflow-hidden rounded-xl bg-background ring-1 ring-border/60">
+        {api && <img src={api.shotUrl(caseId, version)} alt="" className="block w-full" />}
+      </div>
+      <p className="px-1 text-[12px] leading-relaxed text-muted-foreground">Take control in the Chrome window on your Mac. Reco waits while you're there.</p>
+    </div>
+  );
+}
+
+/** Logins, OTPs and CAPTCHAs: the user does them, then hands back. */
+export function HandoffCard({ caseId, row }: { caseId: string; row: Extract<Row, { type: "handoff" }> }) {
+  const { api } = useRunner();
+  const pending = row.status === "pending";
+  return (
+    <div className="pl-9">
+      <div className="rounded-2xl bg-card p-4 ring-1 ring-border/70">
+        <div className="text-[14px] font-medium">{pending ? "Your turn in the browser" : "You finished in the browser"}</div>
+        <p className="mt-1 text-[13px] text-muted-foreground">{row.reason}</p>
+        {pending && (
+          <Button className="mt-3" onClick={() => api?.handBack(caseId, row.id).catch((e) => toast.error(errorText(e)))}>
+            <Icon icon={Tick02Icon} strokeWidth={2} />
+            I'm done
+          </Button>
+        )}
+      </div>
+    </div>
+  );
+}

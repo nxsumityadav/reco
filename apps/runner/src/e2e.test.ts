@@ -1,0 +1,155 @@
+/**
+ * End-to-end: the bundled runner, a real HTTP API, LangChain's OpenAI client, LangGraph and
+ * file storage, against a scripted OpenAI-compatible model server. No network needed.
+ *
+ *   pnpm --filter @reco/runner build && pnpm --filter @reco/runner test
+ */
+import assert from "node:assert/strict";
+import { spawn, type ChildProcess } from "node:child_process";
+import { mkdtempSync, rmSync } from "node:fs";
+import { createServer, type Server } from "node:http";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { after, before, test } from "node:test";
+
+let model: Server;
+let runner: ChildProcess;
+let base = "";
+const token = "test-token";
+const dir = mkdtempSync(join(tmpdir(), "reco-e2e-"));
+const seen: unknown[] = [];
+
+// Scripted replies, in order. Each is an OpenAI chat.completions "message".
+const script = [
+  { tool_calls: [{ id: "c1", type: "function", function: { name: "case_update", arguments: JSON.stringify({ title: "Samsung TV warranty claim", brand: "Flipkart", kind: "Warranty" }) } }] },
+  { tool_calls: [{ id: "c2", type: "function", function: { name: "ask_user", arguments: JSON.stringify({ question: "Do you have the invoice?", why: "Brands ask for it first.", options: ["Yes", "No"], accept_files: true }) } }] },
+  { content: "Thanks. The invoice shows delivery on 14 Aug [1]. I'll write to Flipkart next.\n\nSources:\n1. invoice.txt" },
+];
+
+function chatReply(i: number) {
+  const msg = script[Math.min(i, script.length - 1)];
+  return {
+    id: `x${i}`,
+    object: "chat.completion",
+    created: 0,
+    model: "mock",
+    choices: [{ index: 0, finish_reason: msg.tool_calls ? "tool_calls" : "stop", message: { role: "assistant", content: msg.content ?? null, tool_calls: msg.tool_calls } }],
+    usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 },
+  };
+}
+
+async function api(path: string, init?: RequestInit) {
+  const r = await fetch(base + path, { ...init, headers: { authorization: `Bearer ${token}`, "content-type": "application/json", ...(init?.headers ?? {}) } });
+  return r.json();
+}
+
+async function until<T>(fn: () => Promise<T>, ok: (v: T) => boolean, ms = 15_000) {
+  const t0 = Date.now();
+  for (;;) {
+    const v = await fn();
+    if (ok(v)) return v;
+    if (Date.now() - t0 > ms) throw new Error(`timed out: ${JSON.stringify(v).slice(0, 400)}`);
+    await new Promise((r) => setTimeout(r, 150));
+  }
+}
+
+before(async () => {
+  let n = 0;
+  model = createServer((req, res) => {
+    let body = "";
+    req.on("data", (c) => (body += c));
+    req.on("end", () => {
+      seen.push(JSON.parse(body || "{}"));
+      res.setHeader("content-type", "application/json");
+      res.end(JSON.stringify(chatReply(n++)));
+    });
+  });
+  await new Promise<void>((r) => model.listen(0, "127.0.0.1", () => r()));
+  const modelPort = (model.address() as { port: number }).port;
+
+  const port = 18000 + Math.floor(Math.random() * 2000);
+  base = `http://127.0.0.1:${port}`;
+  runner = spawn(process.execPath, [join(import.meta.dirname, "../dist/runner.mjs")], {
+    env: {
+      ...process.env,
+      RECO_PORT: String(port),
+      RECO_TOKEN: token,
+      RECO_DATA_DIR: dir,
+      RECO_SECRETS: JSON.stringify({
+        models: [{ provider: "custom", model: "mock", apiKey: "sk-test", baseUrl: `http://127.0.0.1:${modelPort}/v1` }],
+        services: {},
+        vault: { phone: "+91 98765 43210" },
+      }),
+    },
+    stdio: ["pipe", "pipe", "pipe"],
+  });
+  runner.stderr?.on("data", (d) => process.stderr.write(d));
+  await until(() => fetch(`${base}/health`, { headers: { authorization: `Bearer ${token}` } }).then((r) => r.ok).catch(() => false), Boolean);
+});
+
+after(() => {
+  runner?.kill();
+  model?.close();
+  rmSync(dir, { recursive: true, force: true });
+});
+
+test("rejects requests without the launch token", async () => {
+  const r = await fetch(`${base}/state`);
+  assert.equal(r.status, 401);
+});
+
+test("a real case: intake, case naming, clarifying question with upload, resume, cited answer", async () => {
+  const created = await api("/cases", { method: "POST", body: JSON.stringify({ text: "My Samsung TV from Flipkart has lines on the screen" }) });
+  const id = created.id as string;
+
+  // The model names the case, then pauses with a question that accepts files.
+  const paused = await until(
+    () => api(`/cases/${id}`),
+    (v) => v.thread.some((r: { type: string }) => r.type === "question"),
+  );
+  assert.equal(paused.case.title, "Samsung TV warranty claim");
+  assert.equal(paused.case.brand, "Flipkart");
+  assert.equal(paused.case.status, "needs_you");
+  const q = paused.thread.find((r: { type: string }) => r.type === "question");
+  assert.equal(q.acceptFiles, true);
+  const steps = paused.thread.find((r: { type: string }) => r.type === "tools");
+  assert.equal(steps.steps[0].label, "Updated the case");
+  assert.equal(typeof steps.steps[0].secs, "number");
+
+  // The first model call saw the guardrails, and never the vault value.
+  const firstPrompt = JSON.stringify(seen[0]);
+  assert.match(firstPrompt, /You are Reco/);
+  assert.match(firstPrompt, /\{\{vault\.phone\}\}/);
+  assert.ok(!firstPrompt.includes("98765"), "the phone number never reaches the model");
+
+  // Upload a file with the answer, then resume.
+  const form = new FormData();
+  form.append("caseId", id);
+  form.append("file", new Blob(["Invoice: delivered 14 Aug 2026"], { type: "text/plain" }), "invoice.txt");
+  const uploaded = await fetch(`${base}/files`, { method: "POST", body: form, headers: { authorization: `Bearer ${token}` } }).then((r) => r.json());
+  assert.equal(uploaded[0].name, "invoice.txt");
+  await api(`/cases/${id}/rows/${q.id}/answer`, { method: "POST", body: JSON.stringify({ answer: "Yes", fileIds: [uploaded[0].id] }) });
+
+  const done = await until(
+    () => api(`/cases/${id}`),
+    (v) => v.thread.some((r: { type: string }) => r.type === "agent") && !v.case.running,
+  );
+  const reply = done.thread.find((r: { type: string }) => r.type === "agent");
+  assert.match(reply.text, /delivery on 14 Aug \[1\]/);
+  assert.deepEqual(reply.sources.map((s: { title: string }) => s.title), ["invoice.txt"]);
+  assert.equal(done.case.status, "waiting");
+  assert.equal(done.files.length, 1);
+
+  // State lists the case; nothing is pending any more.
+  const state = await api("/state");
+  assert.equal(state.cases.length, 1);
+  assert.equal(state.approvals.length, 0);
+});
+
+test("memory files are real markdown on disk and editable", async () => {
+  await api("/memory", { method: "PUT", body: JSON.stringify({ path: "preferences.md", content: "# Preferences\n\n- Firm and polite\n" }) });
+  const m = await api("/memory");
+  assert.ok(m.files.some((f: { path: string; content: string }) => f.path === "preferences.md" && f.content.includes("Firm")));
+  const bad = await fetch(`${base}/memory`, { method: "PUT", headers: { authorization: `Bearer ${token}`, "content-type": "application/json" }, body: JSON.stringify({ path: "../escape.md", content: "x" }) });
+  assert.equal(bad.status, 400);
+});

@@ -1,0 +1,70 @@
+{
+  "$schema": "../node_modules/@tauri-apps/cli/config.schema.json",
+  "productName": "Reco",
+  "version": "0.1.0",
+  "identifier": "app.reco.desktop",
+  "build": {
+    "frontendDist": "../dist",
+    "devUrl": "http://localhost:1420",
+    "beforeDevCommand": "pnpm dev",
+    "beforeBuildCommand": "pnpm --filter @reco/runner build && pnpm build"
+  },
+  "app": {
+    "windows": [
+      {
+        "title": "Reco",
+        "width": 1280,
+        "height": 820,
+        "minWidth": 960,
+        "minHeight": 640,
+        "resizable": true,
+        "titleBarStyle": "Overlay",
+        "hiddenTitle": true,
+        "trafficLightPosition": {
+          "x": 18,
+          "y": 20
+        },
+        "transparent": true,
+        "windowEffects": {
+          "effects": [
+            "sidebar"
+          ],
+          "state": "followsWindowActiveState"
+        }
+      }
+    ],
+    "security": {
+      "csp": "default-src 'self'; img-src 'self' data: asset: https:; style-src 'self' 'unsafe-inline'; font-src 'self' data:; connect-src 'self' ipc: http://ipc.localhost https://*.supabase.co https://*.vercel.app",
+      "devCsp": null
+    },
+    "macOSPrivateApi": true
+  },
+  "bundle": {
+    "active": true,
+    "targets": [
+      "app",
+      "dmg"
+    ],
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.icns",
+      "icons/icon.ico"
+    ],
+    "category": "Productivity",
+    "shortDescription": "A personal agent that gets brands to honour warranties, refunds and cancellations",
+    "createUpdaterArtifacts": true,
+    "resources": {
+      "../../runner/dist/runner.mjs": "runner.mjs"
+    }
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEExQUQwOUI4MTY2M0ZFQzYKUldURy9tTVd1QW10b1dsUGExQVAycEtBaHlGdnVkNjFWKzJ0VlVZU1R6enUxTXN1blAwSU5QQnkK",
+      "endpoints": [
+        "https://github.com/RECO_GITHUB_REPO/releases/latest/download/latest.json"
+      ]
+    }
+  }
+}

@@ -1,0 +1,264 @@
+/**
+ * Local storage: plain files in the app's data folder. No database.
+ *
+ *   cases.json            all cases
+ *   threads/<id>.json     what the user sees in each case
+ *   files/<id>/...        uploads and artifacts
+ *   files.json            file metadata
+ *   memory/*.md           memory files, editable by hand
+ *   brands.json           brand directory
+ *   settings.json         autonomy, pause, memory, profile
+ *   audit/<id>.jsonl      append-only log of every tool call
+ */
+import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { dirname, join, relative } from "node:path";
+import { BRAND_SEED, type BrandRecord } from "@reco/agent";
+
+export type CaseStatus = "working" | "needs_you" | "waiting" | "resolved";
+
+export interface CaseRow {
+  id: string;
+  title: string;
+  brand: string;
+  kind: "Warranty" | "Refund" | "Cancellation" | "Replacement" | "Other";
+  status: CaseStatus;
+  stage: number;
+  orderRef?: string;
+  amount?: string;
+  nextCheckAt?: string;
+  allowedRecipients: string[];
+  allowedDomains: string[];
+  model?: string; // provider id; default is the first saved model
+  paused?: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface Source {
+  title: string;
+  excerpt?: string;
+  url?: string;
+}
+
+export interface ToolStepRow {
+  kind: string;
+  label: string;
+  detail?: string;
+  secs?: number;
+  running?: boolean;
+}
+
+export type ThreadRow = { id: string; at: string } & (
+  | { type: "user"; text: string; fileIds?: string[] }
+  | { type: "agent"; text: string; sources?: Source[] }
+  | { type: "tools"; title: string; steps: ToolStepRow[] }
+  | { type: "question"; question: string; why: string; options: string[]; acceptFiles?: boolean; answer?: string; status: "pending" | "answered" }
+  | {
+      type: "approval";
+      tool: string;
+      channel: "email" | "x" | "linkedin" | "reddit" | "browser" | "other";
+      title: string;
+      args: Record<string, unknown>;
+      reason: string;
+      status: "pending" | "approved" | "declined";
+    }
+  | { type: "artifact"; fileId: string; name: string; caption?: string }
+  | { type: "browser"; site: string; status: "live" | "paused" | "done"; steps: { label: string; done: boolean }[] }
+  | { type: "handoff"; reason: string; status: "pending" | "done" }
+  | { type: "notice"; tone: "info" | "error"; text: string }
+);
+
+/** Omit that keeps each member of a union intact. */
+type DistOmit<T, K extends PropertyKey> = T extends unknown ? Omit<T, K> : never;
+export type NewRow = DistOmit<ThreadRow, "id" | "at"> & { id?: string };
+
+export interface FileRow {
+  id: string;
+  caseId: string;
+  name: string;
+  kind: "pdf" | "image" | "email" | "post" | "form" | "doc";
+  origin: "you" | "reco";
+  size: number;
+  path: string; // relative to the data folder
+  text: string; // extracted text for the model
+  createdAt: string;
+}
+
+export interface Settings {
+  mode: "ask" | "auto_private" | "auto";
+  paused: boolean;
+  memoryAuto: boolean;
+  profile: { name: string; email: string; city: string };
+  onboarded: boolean;
+}
+
+const DEFAULT_SETTINGS: Settings = {
+  mode: "ask",
+  paused: false,
+  memoryAuto: true,
+  profile: { name: "", email: "", city: "" },
+  onboarded: false,
+};
+
+export class Store {
+  constructor(readonly root: string) {
+    for (const d of ["threads", "files", "memory", "audit"]) mkdirSync(join(root, d), { recursive: true });
+    if (!existsSync(this.p("memory/MEMORY.md"))) writeFileSync(this.p("memory/MEMORY.md"), "# Memory\n\nWhat Reco has learned about you and the brands you deal with.\n");
+  }
+
+  p(...parts: string[]) {
+    return join(this.root, ...parts);
+  }
+
+  private read<T>(rel: string, fallback: T): T {
+    try {
+      return JSON.parse(readFileSync(this.p(rel), "utf8")) as T;
+    } catch {
+      return fallback;
+    }
+  }
+
+  /** Atomic write: never leaves a half-written file if the app quits mid-save. */
+  private write(rel: string, data: unknown) {
+    const file = this.p(rel);
+    mkdirSync(dirname(file), { recursive: true });
+    const tmp = `${file}.tmp`;
+    writeFileSync(tmp, JSON.stringify(data, null, 2));
+    renameSync(tmp, file);
+  }
+
+  // Settings
+  settings(): Settings {
+    const s = this.read<Partial<Settings>>("settings.json", {});
+    return { ...DEFAULT_SETTINGS, ...s, profile: { ...DEFAULT_SETTINGS.profile, ...s.profile } };
+  }
+  saveSettings(patch: Partial<Settings>) {
+    const next = { ...this.settings(), ...patch };
+    this.write("settings.json", next);
+    return next;
+  }
+
+  // Cases
+  cases(): CaseRow[] {
+    return this.read<CaseRow[]>("cases.json", []).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+  }
+  case(id: string): CaseRow | undefined {
+    return this.cases().find((c) => c.id === id);
+  }
+  saveCase(c: CaseRow) {
+    const all = this.read<CaseRow[]>("cases.json", []).filter((x) => x.id !== c.id);
+    all.push({ ...c, updatedAt: new Date().toISOString() });
+    this.write("cases.json", all);
+  }
+  patchCase(id: string, patch: Partial<CaseRow>) {
+    const c = this.case(id);
+    if (!c) throw new Error("No such case");
+    this.saveCase({ ...c, ...patch });
+    return this.case(id)!;
+  }
+  deleteCase(id: string) {
+    this.write("cases.json", this.read<CaseRow[]>("cases.json", []).filter((c) => c.id !== id));
+    rmSync(this.p("threads", `${id}.json`), { force: true });
+    rmSync(this.p("files", id), { recursive: true, force: true });
+    this.write("files.json", this.read<FileRow[]>("files.json", []).filter((f) => f.caseId !== id));
+  }
+
+  // Threads
+  thread(caseId: string): ThreadRow[] {
+    return this.read<ThreadRow[]>(`threads/${caseId}.json`, []);
+  }
+  push(caseId: string, row: NewRow): ThreadRow {
+    const full = { id: row.id ?? crypto.randomUUID(), at: new Date().toISOString(), ...row } as ThreadRow;
+    this.write(`threads/${caseId}.json`, [...this.thread(caseId), full]);
+    return full;
+  }
+  updateRow(caseId: string, id: string, patch: Partial<ThreadRow>) {
+    this.write(
+      `threads/${caseId}.json`,
+      this.thread(caseId).map((r) => (r.id === id ? ({ ...r, ...patch } as ThreadRow) : r)),
+    );
+  }
+
+  // Files
+  files(caseId?: string): FileRow[] {
+    const all = this.read<FileRow[]>("files.json", []);
+    return caseId ? all.filter((f) => f.caseId === caseId) : all;
+  }
+  file(id: string) {
+    return this.files().find((f) => f.id === id);
+  }
+  addFile(caseId: string, name: string, bytes: Buffer, meta: Pick<FileRow, "kind" | "origin" | "text">): FileRow {
+    const id = crypto.randomUUID().slice(0, 8);
+    const safe = name.replace(/[^\w.\- ]+/g, "_").slice(0, 120) || "file";
+    const abs = this.p("files", caseId, `${id}-${safe}`);
+    mkdirSync(dirname(abs), { recursive: true });
+    writeFileSync(abs, bytes);
+    const row: FileRow = { id, caseId, name, size: bytes.length, path: relative(this.root, abs), createdAt: new Date().toISOString(), ...meta };
+    this.write("files.json", [...this.read<FileRow[]>("files.json", []), row]);
+    return row;
+  }
+
+  /** Move an upload made before the case existed ("inbox") into the case. */
+  moveFile(fileId: string, caseId: string) {
+    this.write(
+      "files.json",
+      this.read<FileRow[]>("files.json", []).map((f) => (f.id === fileId && f.caseId === "inbox" ? { ...f, caseId } : f)),
+    );
+  }
+
+  // Memory: real markdown files
+  memory(): { path: string; content: string }[] {
+    const dir = this.p("memory");
+    const out: { path: string; content: string }[] = [];
+    const walk = (d: string) => {
+      for (const e of readdirSync(d, { withFileTypes: true })) {
+        const abs = join(d, e.name);
+        if (e.isDirectory()) walk(abs);
+        else if (e.name.endsWith(".md")) out.push({ path: relative(dir, abs), content: readFileSync(abs, "utf8") });
+      }
+    };
+    walk(dir);
+    return out.sort((a, b) => (a.path === "MEMORY.md" ? -1 : b.path === "MEMORY.md" ? 1 : a.path.localeCompare(b.path)));
+  }
+  writeMemory(path: string, content: string, by: "agent" | "user") {
+    if (!/^(MEMORY\.md|[a-z0-9][a-z0-9_\-/]*\.md)$/.test(path) || path.includes("..")) throw new Error("Bad memory path");
+    const abs = this.p("memory", path);
+    mkdirSync(dirname(abs), { recursive: true });
+    writeFileSync(abs, content);
+    appendFileSync(this.p("memory-log.jsonl"), JSON.stringify({ at: new Date().toISOString(), path, by, size: content.length }) + "\n");
+  }
+  deleteMemory(path: string) {
+    if (path === "MEMORY.md" || path.includes("..")) throw new Error("Can't delete that");
+    rmSync(this.p("memory", path), { force: true });
+  }
+  memoryLog(): { at: string; path: string; by: string }[] {
+    try {
+      return readFileSync(this.p("memory-log.jsonl"), "utf8").trim().split("\n").filter(Boolean).map((l) => JSON.parse(l)).reverse().slice(0, 50);
+    } catch {
+      return [];
+    }
+  }
+
+  // Brands
+  brands(): BrandRecord[] {
+    return this.read<BrandRecord[]>("brands.json", BRAND_SEED);
+  }
+  saveBrands(list: BrandRecord[]) {
+    this.write("brands.json", list);
+  }
+
+  // Audit
+  audit(caseId: string, kind: string, body: Record<string, unknown>) {
+    appendFileSync(this.p("audit", `${caseId}.jsonl`), JSON.stringify({ at: new Date().toISOString(), kind, ...body }) + "\n");
+  }
+  sentToday(caseId: string) {
+    try {
+      const today = new Date().toISOString().slice(0, 10);
+      return readFileSync(this.p("audit", `${caseId}.jsonl`), "utf8")
+        .split("\n")
+        .filter((l) => l.startsWith(`{"at":"${today}`) && l.includes('"kind":"tool_finished"') && /private_send|public_post|form_submit/.test(l)).length;
+    } catch {
+      return 0;
+    }
+  }
+}

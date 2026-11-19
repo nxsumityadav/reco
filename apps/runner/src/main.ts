@@ -1,0 +1,47 @@
+/**
+ * Reco local runner. Started by the desktop app with:
+ *   RECO_PORT        port on 127.0.0.1
+ *   RECO_TOKEN       per-launch secret the app sends with every request
+ *   RECO_DATA_DIR    where cases, files and memory live
+ *   RECO_SECRETS     JSON with model keys, service keys and vault fields, read from the Keychain
+ *                    by the app and passed only through this process's environment
+ */
+import { serve } from "@hono/node-server";
+import { Runner, type Secrets } from "./runs";
+import { createServer } from "./server";
+import { Store } from "./store";
+
+const port = Number(process.env.RECO_PORT ?? 8788);
+const token = process.env.RECO_TOKEN ?? "";
+const dataDir = process.env.RECO_DATA_DIR ?? "./.data";
+if (!token) {
+  console.error("RECO_TOKEN is required");
+  process.exit(1);
+}
+
+let secrets: Secrets = { models: [], services: {}, vault: {} };
+try {
+  secrets = { ...secrets, ...JSON.parse(process.env.RECO_SECRETS ?? "{}") };
+} catch {
+  console.error("RECO_SECRETS is not valid JSON; starting without keys");
+}
+delete process.env.RECO_SECRETS; // don't leak to child processes
+
+const store = new Store(dataDir);
+const listeners = new Set<(e: { type: string; caseId?: string }) => void>();
+const runner = new Runner(store, secrets, (e) => listeners.forEach((l) => l(e)));
+const app = createServer({ store, runner: () => runner, token, listeners });
+
+serve({ fetch: app.fetch, hostname: "127.0.0.1", port }, (info) => {
+  console.log(`reco-runner listening on http://127.0.0.1:${info.port}`);
+});
+
+// Scheduled checks while the Mac is awake.
+setInterval(() => runner.tick(), 60_000);
+
+for (const sig of ["SIGINT", "SIGTERM"] as const) process.on(sig, () => process.exit(0));
+// When the app started us, exit as soon as it goes away (its pipe to our stdin closes).
+if (process.env.RECO_PARENT === "app") {
+  process.stdin.on("end", () => process.exit(0));
+  process.stdin.resume();
+}
