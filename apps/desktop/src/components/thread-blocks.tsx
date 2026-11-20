@@ -19,6 +19,7 @@ import {
 import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { fileIcon } from "@/components/file-preview";
+import { Markdown } from "@/components/markdown";
 import { SparkSpinner, shimmerText } from "@/components/spark-spinner";
 import { FileTypeIcon } from "@/components/file-type-icon";
 import { Icon, type IconData } from "@/components/icon";
@@ -74,10 +75,10 @@ export function ToolsBlock({ row }: { row: Extract<Row, { type: "tools" }> }) {
         <div className="overflow-hidden">
           <ol className="grid gap-2.5 pt-3 pb-1">
             {row.steps.map((s, i) => (
-              <li key={i} className="flex items-center gap-2 text-[13px]">
-                <Icon icon={s.running ? Loading03Icon : (toolIcon[s.kind] ?? McpServerIcon)} className={cn("size-3.5 text-muted-foreground", s.running && "animate-spin")} />
-                <span className="text-foreground/85">{s.label}</span>
-                {s.detail && <span className="min-w-0 truncate text-muted-foreground">{s.detail}</span>}
+              <li key={i} className="flex min-w-0 items-center gap-2 text-[13px]">
+                <Icon icon={s.running ? Loading03Icon : (toolIcon[s.kind] ?? McpServerIcon)} className={cn("size-3.5 flex-none text-muted-foreground", s.running && "animate-spin")} />
+                <span className="flex-none whitespace-nowrap text-foreground/85">{s.label}</span>
+                {s.detail && <span className="min-w-0 flex-1 truncate text-muted-foreground" title={s.detail}>{s.detail}</span>}
                 {s.secs !== undefined && <span className="ml-auto flex-none pl-3 text-[12px] text-muted-foreground/70 tabular-nums">{fmtSecs(s.secs)}</span>}
               </li>
             ))}
@@ -124,7 +125,7 @@ export function AgentsBlock({ row }: { row: Extract<Row, { type: "agents" }> }) 
       </button>
       <div className={cn("grid transition-[grid-template-rows,opacity] duration-200 ease-out", open ? "grid-rows-[1fr] opacity-100" : "grid-rows-[0fr] opacity-0")}>
         <div className="overflow-hidden">
-          <ol className="mt-3 grid gap-0.5 rounded-card bg-card p-1.5 ring-1 ring-border/70">
+          <ol className="mt-3 grid grid-cols-[minmax(0,1fr)] gap-0.5 rounded-card bg-card p-1.5 ring-1 ring-border/70">
             {row.helpers.map((h, i) => {
               const shown = openIx === i;
               const secs = h.status === "running" ? elapsed : h.secs;
@@ -151,7 +152,7 @@ export function AgentsBlock({ row }: { row: Extract<Row, { type: "agents" }> }) 
                       )}
                     </span>
                     <span className="min-w-0 flex-1">
-                      <span className={cn("block text-[13.5px] leading-snug", h.status === "running" ? shimmerText : "text-foreground/90")}>{h.task}</span>
+                      <span title={h.task} className={cn("block truncate text-[13.5px] leading-snug", h.status === "running" ? shimmerText : "text-foreground/90")}>{h.title ?? h.task}</span>
                       <span className="mt-0.5 block text-[12px] text-muted-foreground tabular-nums">
                         {h.status === "running" ? "Running" : h.status === "done" ? "Ran" : "Stopped"}
                         {secs !== undefined && ` ${fmtSecs(Math.round(secs * 10) / 10)}`}
@@ -162,7 +163,10 @@ export function AgentsBlock({ row }: { row: Extract<Row, { type: "agents" }> }) 
                   </button>
                   <div className={cn("grid transition-[grid-template-rows,opacity] duration-200 ease-out", shown ? "grid-rows-[1fr] opacity-100" : "grid-rows-[0fr] opacity-0")}>
                     <div className="overflow-hidden">
-                      <div className="selectable max-h-72 overflow-y-auto px-[38px] pb-3 text-[13px] leading-relaxed whitespace-pre-wrap text-muted-foreground">{h.finding}</div>
+                      <div className="max-h-80 overflow-y-auto px-[38px] pb-3 text-muted-foreground">
+                        {h.title && <p className="mb-2 text-[12.5px] leading-relaxed text-muted-foreground/80">{h.task}</p>}
+                        <Markdown className="text-[13px] leading-relaxed">{h.finding ?? ""}</Markdown>
+                      </div>
                     </div>
                   </div>
                 </li>

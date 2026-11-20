@@ -71,7 +71,7 @@ export function researchTool(
   opts: {
     onUsage?: (u: Usage) => void;
     /** Called when helpers start; returns a listener for each helper's progress. */
-    onRun?: (tasks: string[]) => (index: number, e: HelperEvent) => void;
+    onRun?: (tasks: { title: string; task: string }[]) => (index: number, e: HelperEvent) => void;
   } = {},
 ): GuardedTool | null {
   const tools = pool.filter((t) => t.effect === "read" && !HELPER_BLOCKED.test(t.tool.name));
@@ -82,11 +82,14 @@ export function researchTool(
     tool: tool(
       async ({ tasks }, runManager) => {
         const signal = (runManager as { signal?: AbortSignal } | undefined)?.signal;
-        const list = tasks.slice(0, MAX_HELPERS);
+        // Older calls passed plain strings; newer ones a short title plus the task.
+        const list = (tasks as ({ title: string; task: string } | string)[])
+          .slice(0, MAX_HELPERS)
+          .map((t) => (typeof t === "string" ? { title: t.split(/[,.—–:(]/)[0].trim().slice(0, 48), task: t } : t));
         const listen = opts.onRun?.(list);
         const found = await Promise.all(
           list.map((t, i) =>
-            runHelper(model, tools, t, opts.onUsage, signal, (e) => listen?.(i, e))
+            runHelper(model, tools, t.task, opts.onUsage, signal, (e) => listen?.(i, e))
               .then((text) => {
                 listen?.(i, { type: "done", text });
                 return text;
@@ -98,14 +101,23 @@ export function researchTool(
               }),
           ),
         );
-        return found.map((f, i) => `## Helper ${i + 1}: ${tasks[i]}\n${f.trim()}`).join("\n\n");
+        return found.map((f, i) => `## Helper ${i + 1}: ${list[i].title}\n${f.trim()}`).join("\n\n");
       },
       {
         name: "research",
         description:
           "Run up to 3 research helpers at the same time, each on its own independent question (e.g. 'Find Croma's current refund policy for defective TVs on croma.com', 'Find NCDRC rulings on refunds for defective electronics and verify them', 'Search the user's email for the Flipkart order and invoice'). Helpers can search the web and case law, read case files, memory and email, but can't act or ask the user. Use it when you need several facts that don't depend on each other.",
         schema: z.object({
-          tasks: z.array(z.string().min(10).max(400)).min(1).max(MAX_HELPERS).describe("Independent questions, each self-contained with every name, date and ID the helper needs"),
+          tasks: z
+            .array(
+              z.object({
+                title: z.string().min(2).max(48).describe("3-6 word label shown to the user, e.g. 'Croma refund policy', 'NCDRC rulings on TVs'"),
+                task: z.string().min(10).max(400).describe("The full, self-contained question with every name, date and ID the helper needs"),
+              }),
+            )
+            .min(1)
+            .max(MAX_HELPERS)
+            .describe("Independent questions, one helper each"),
         }),
       },
     ),

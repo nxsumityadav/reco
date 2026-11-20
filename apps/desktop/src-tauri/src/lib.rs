@@ -612,7 +612,7 @@ async fn opencode_models() -> Vec<String> {
 
 /// Services whose keys the user can bring. Each one is verified with a real request
 /// before it's saved, so a typo or a random string is never saved.
-const SERVICES: &[&str] = &["composio", "tinyfish", "firecrawl", "tavily", "exa", "brave", "browserbase", "steel"];
+const SERVICES: &[&str] = &["composio", "tinyfish", "firecrawl", "tavily", "exa", "brave", "browserbase", "steel", "storage"];
 
 fn check_service(service: &str) -> Result<(), String> {
     if SERVICES.contains(&service) {
@@ -640,6 +640,17 @@ fn wrong_key_type(service: &str, key: &str) -> Option<&'static str> {
 async fn verify_service_key(service: &str, key: &str) -> Result<(), String> {
     if let Some(msg) = wrong_key_type(service, key) {
         return Err(msg.into());
+    }
+    // File storage is a small JSON config (endpoint, bucket, key pair). The runner has already
+    // proven it can write to the bucket before the app saves it, so only its shape is checked here.
+    if service == "storage" {
+        let v: serde_json::Value = serde_json::from_str(key).map_err(|_| "That storage setup isn't valid".to_string())?;
+        for f in ["endpoint", "bucket", "keyId", "secret"] {
+            if v.get(f).and_then(|x| x.as_str()).map_or(true, |x| x.trim().is_empty()) {
+                return Err(format!("Storage setup is missing {f}"));
+            }
+        }
+        return Ok(());
     }
     let c = http()?;
     let req = match service {

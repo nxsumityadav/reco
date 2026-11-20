@@ -29,6 +29,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { RenameInput, useCaseActions } from "@/components/case-actions";
+import { ConfirmDialog } from "@/components/confirm-dialog";
 import { KeychainBanner } from "@/components/keychain-banner";
 import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuSeparator, ContextMenuTrigger } from "@/components/ui/context-menu";
 import { useRunner, type CaseRow } from "@/lib/runner";
@@ -137,6 +138,7 @@ function Sidebar({ onClose, windowButtons }: { onClose: () => void; windowButton
   const cases = state?.cases ?? [];
   const active = cases.filter((c) => c.status !== "resolved");
   const resolved = cases.filter((c) => c.status === "resolved");
+  const bulk = useBulkDelete(cases);
 
   return (
     <>
@@ -168,17 +170,15 @@ function Sidebar({ onClose, windowButtons }: { onClose: () => void; windowButton
 
       <div className="mt-6 min-h-0 flex-1 overflow-y-auto px-2 pb-2">
         {error && <div className="mx-1 mb-4 rounded-xl bg-destructive/10 px-3 py-2.5 text-[12px] leading-relaxed text-destructive">{error}</div>}
-        {active.length > 0 && <div className="px-2.5 pb-1.5 text-[11px] font-medium text-muted-foreground">Cases</div>}
-        {active.map((c) => (
-          <CaseLink key={c.id} c={c} actions={actions} />
-        ))}
+        {cases.length > 0 && bulk.header}
+        {active.length > 0 && bulk.selecting && <div className="px-2.5 pt-1 pb-1.5 text-[11px] font-medium text-muted-foreground">Open</div>}
+        {active.map((c) => (bulk.selecting ? bulk.row(c) : <CaseLink key={c.id} c={c} actions={actions} />))}
         {resolved.length > 0 && <div className="mt-5 px-2.5 pb-1.5 text-[11px] font-medium text-muted-foreground">Resolved</div>}
-        {resolved.map((c) => (
-          <CaseLink key={c.id} c={c} actions={actions} />
-        ))}
+        {resolved.map((c) => (bulk.selecting ? bulk.row(c) : <CaseLink key={c.id} c={c} actions={actions} />))}
         {!error && state && cases.length === 0 && <div className="px-2.5 py-2 text-[12px] leading-relaxed text-muted-foreground">Your cases will show up here.</div>}
       </div>
       {actions.deleteDialog}
+      {bulk.dialog}
 
       <div className="flex-none p-2">
         <UpdateCard />
@@ -358,4 +358,99 @@ function CaseLink({ c, actions }: { c: CaseRow; actions: ReturnType<typeof useCa
       </ContextMenuContent>
     </ContextMenu>
   );
+}
+
+/**
+ * Delete several cases at once: the trash icon on the "Cases" heading (shown on hover) switches the
+ * list to checkboxes; Delete asks for confirmation first.
+ */
+function useBulkDelete(cases: CaseRow[]) {
+  const { api, refresh } = useRunner();
+  const navigate = useNavigate();
+  const location = useLocation();
+  const [selecting, setSelecting] = useState(false);
+  const [picked, setPicked] = useState<Set<string>>(new Set());
+  const [confirming, setConfirming] = useState(false);
+  const stop = () => {
+    setSelecting(false);
+    setPicked(new Set());
+  };
+  const toggle = (id: string) => setPicked((p) => {
+    const n = new Set(p);
+    if (n.has(id)) n.delete(id);
+    else n.add(id);
+    return n;
+  });
+
+  const header = selecting ? (
+    <div className="flex items-center gap-1 px-1 pb-1.5">
+      {picked.size ? (
+        <span className="px-1.5 py-1 text-[11px] font-medium text-foreground tabular-nums">{picked.size} selected</span>
+      ) : (
+        <button type="button" onClick={() => setPicked(new Set(cases.map((c) => c.id)))} className="rounded-md px-1.5 py-1 text-[11px] font-medium text-muted-foreground hover:text-foreground">
+          Select all
+        </button>
+      )}
+      <span className="flex-1" />
+      <button type="button" onClick={stop} className="rounded-md px-1.5 py-1 text-[11px] font-medium text-muted-foreground hover:text-foreground">
+        Cancel
+      </button>
+      <button
+        type="button"
+        disabled={!picked.size}
+        onClick={() => setConfirming(true)}
+        className="rounded-md bg-destructive/12 px-2 py-1 text-[11px] font-medium text-destructive transition-opacity hover:bg-destructive/20 disabled:opacity-40"
+      >
+        Delete
+      </button>
+    </div>
+  ) : (
+    <div className="group/head flex items-center px-2.5 pb-1.5">
+      <span className="flex-1 text-[11px] font-medium text-muted-foreground">Cases</span>
+      <button
+        type="button"
+        aria-label="Delete cases"
+        title="Delete cases"
+        onClick={() => setSelecting(true)}
+        className="-mr-1 inline-flex size-5 items-center justify-center rounded-md text-muted-foreground opacity-0 transition-opacity group-hover/head:opacity-100 hover:bg-sidebar-accent hover:text-foreground focus-visible:opacity-100"
+      >
+        <Icon icon={Delete02Icon} className="size-3.5" />
+      </button>
+    </div>
+  );
+
+  const row = (c: CaseRow) => {
+    const on = picked.has(c.id);
+    return (
+      <button key={c.id} type="button" onClick={() => toggle(c.id)} className={cn("flex w-full items-center gap-2.5 rounded-lg px-2 py-1.5 text-left text-[13px] transition-colors hover:bg-sidebar-accent", on && "bg-sidebar-accent")}>
+        <span className={cn("inline-flex size-4 flex-none items-center justify-center rounded-[5px] transition-colors", on ? "bg-primary text-primary-foreground" : "shadow-[inset_0_0_0_1.5px_color-mix(in_oklch,var(--foreground)_30%,transparent)]")}>
+          {on && <Icon icon={Tick02Icon} className="size-3" strokeWidth={2.6} />}
+        </span>
+        <BrandLogo name={c.brand || c.title} />
+        <span className="min-w-0 flex-1 truncate">{c.title}</span>
+      </button>
+    );
+  };
+
+  const dialog = (
+    <ConfirmDialog
+      open={confirming}
+      title={`Delete ${picked.size} ${picked.size === 1 ? "case" : "cases"}?`}
+      body="Their messages, plans and files are removed from this Mac. This can't be undone."
+      confirm="Delete"
+      destructive
+      onClose={() => setConfirming(false)}
+      onConfirm={async () => {
+        const ids = [...picked];
+        for (const id of ids) await api?.deleteCase(id);
+        if (ids.some((id) => location.pathname === `/cases/${id}`)) navigate("/");
+        setConfirming(false);
+        stop();
+        await refresh();
+        toast(`Deleted ${ids.length} ${ids.length === 1 ? "case" : "cases"}`);
+      }}
+    />
+  );
+
+  return { selecting, header, row, dialog };
 }

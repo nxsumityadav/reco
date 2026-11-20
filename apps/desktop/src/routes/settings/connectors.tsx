@@ -1,4 +1,4 @@
-import { BrowserIcon, Delete02Icon, Globe02Icon, Key01Icon, Loading03Icon, Plug01Icon, SecurityLockIcon, Tick02Icon } from "@hugeicons/core-free-icons";
+import { BrowserIcon, CloudBackupIcon, Delete02Icon, Globe02Icon, Key01Icon, Loading03Icon, Plug01Icon, SecurityLockIcon, Tick02Icon } from "@hugeicons/core-free-icons";
 import { useCallback, useEffect, useState } from "react";
 import { toast } from "sonner";
 import { Icon, type IconData } from "@/components/icon";
@@ -8,17 +8,19 @@ import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { SecretInput } from "@/components/key-field";
+import { FileStorageTab } from "@/components/file-storage";
 import { appConnectors, browserProviders, searchProviders, type KeyedService } from "@/data/connectors";
 import { errorText, isTauri, native, openExternal } from "@/lib/native";
 import { useRunner } from "@/lib/runner";
 import { cn } from "@/lib/utils";
 import { SettingsHeader } from "./layout";
 
-type Tab = "apps" | "browser" | "search";
+type Tab = "apps" | "browser" | "search" | "files";
 const tabs: { id: Tab; label: string; icon: IconData }[] = [
   { id: "apps", label: "Apps", icon: Plug01Icon },
   { id: "browser", label: "Browser", icon: BrowserIcon },
   { id: "search", label: "Web search", icon: Globe02Icon },
+  { id: "files", label: "File storage", icon: CloudBackupIcon },
 ];
 const KEYED = ["composio", ...browserProviders.map((b) => b.id), ...searchProviders.map((s) => s.id)].filter((id) => id !== "chrome");
 
@@ -63,6 +65,7 @@ export function ConnectorsSettings() {
       {tab === "apps" && <AppsTab composioLast4={keys.composio} onEditKey={() => setEditing({ id: "composio", name: "Composio", site: "composio.dev" })} />}
       {tab === "browser" && <ServiceList services={browserProviders} keys={keys} onEdit={setEditing} />}
       {tab === "search" && <ServiceList services={searchProviders} keys={keys} onEdit={setEditing} />}
+      {tab === "files" && <FileStorageTab onSaved={reload} />}
 
       <KeyDialog service={editing} last4={editing ? keys[editing.id] : undefined} onClose={() => setEditing(null)} onChanged={onKeyChanged} />
     </>

@@ -12,6 +12,8 @@ import {
 } from "@hugeicons/core-free-icons";
 import { createContext, useContext, useEffect, useMemo, useRef, useState } from "react";
 import ReactMarkdown, { type Components } from "react-markdown";
+import remarkGfm from "remark-gfm";
+import { gfmBlocks } from "@/components/markdown";
 import { Navigate, useParams } from "react-router";
 import { toast } from "sonner";
 import { ActionCard } from "@/components/action-card";
@@ -167,8 +169,14 @@ export function CaseRoute() {
   const fileByName = (name: string) => data.files.find((f) => f.name.toLowerCase() === name.toLowerCase() || f.name.toLowerCase().startsWith(name.toLowerCase().slice(0, 14)));
   const openSource = (s: Source) => {
     const f = fileByName(s.title);
-    if (f) setPreview(f.id);
-    else if (s.url) void openExternal(s.url);
+    if (f) return setPreview(f.id);
+    const link = sourceLink(s);
+    if (link) return void openExternal(link).catch((e) => toast.error(errorText(e)));
+    // An email or note with no link: show what it says, and offer to find it in Gmail.
+    toast(s.title, {
+      description: s.excerpt ? `“${s.excerpt}”` : "From your email or Reco's notes.",
+      action: { label: "Find in Gmail", onClick: () => void openExternal(`https://mail.google.com/mail/u/0/#search/${encodeURIComponent(s.title.replace(/^(re|fwd?):\s*/i, ""))}`) },
+    });
   };
   // The approved plan Reco is working through, until every step is done.
   const activePlan = (() => {
@@ -459,6 +467,7 @@ function ThreadItem({
                     className="inline-flex items-center gap-1.5 rounded-inner bg-secondary/70 py-1 pr-2.5 pl-1 text-[12px] text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
                   >
                     <span className="inline-flex size-4 items-center justify-center rounded-[6px] bg-background text-[10px] font-semibold tabular-nums">{i + 1}</span>
+                    <SiteIcon source={s} />
                     <span className="max-w-[220px] truncate">{s.title}</span>
                   </button>
                 ))}
@@ -694,7 +703,7 @@ function CitedText({ text, sources, onOpen, reveal }: { text: string; sources: S
   return (
     <CiteCtx.Provider value={ctx}>
       <div className={cn("selectable font-serif text-[16px] leading-[1.65] [&>*:first-child]:mt-0 [&>*:last-child]:mb-0", reveal && "reveal-blocks")}>
-        <ReactMarkdown skipHtml components={MD}>
+        <ReactMarkdown skipHtml remarkPlugins={[remarkGfm]} components={MD}>
           {md}
         </ReactMarkdown>
       </div>
@@ -730,21 +739,22 @@ function CiteLink({ href, children }: { href?: string; children?: React.ReactNod
 // Defined once. Rebuilding these on every render remounted each citation, which closed and
 // reopened its hover card in a loop.
 const MD: Components = {
+  ...gfmBlocks,
   p: ({ children }) => <p className="my-3">{children}</p>,
   h1: ({ children }) => <div className="mt-5 mb-2 text-[20px] font-semibold">{children}</div>,
   h2: ({ children }) => <div className="mt-5 mb-2 text-[18px] font-semibold">{children}</div>,
   h3: ({ children }) => <div className="mt-4 mb-1.5 text-[16px] font-semibold">{children}</div>,
   ul: ({ children }) => (
-    <ul className="my-3 grid gap-1.5 [&>li]:relative [&>li]:pl-5 [&>li]:before:absolute [&>li]:before:top-[0.72em] [&>li]:before:left-1 [&>li]:before:size-1.5 [&>li]:before:rounded-full [&>li]:before:bg-muted-foreground/45">
+    <ul className="my-3 grid gap-1.5 [&>li]:relative [&>li]:pl-5 [&>li]:before:absolute [&>li]:before:top-[0.72em] [&>li]:before:left-1 [&>li]:before:size-1.5 [&>li]:before:rounded-full [&>li]:before:bg-muted-foreground/45 [&>li.task-list-item]:pl-0 [&>li.task-list-item]:before:hidden">
       {children}
     </ul>
   ),
   ol: ({ children }) => <ol className="my-3 grid list-decimal gap-1.5 pl-6 marker:font-sans marker:text-[14px] marker:text-muted-foreground [&>li]:pl-1">{children}</ol>,
-  li: ({ children }) => <li>{children}</li>,
+  li: ({ children, className }) => <li className={className}>{children}</li>,
   strong: ({ children }) => <strong className="font-semibold">{children}</strong>,
   em: ({ children }) => <em className="italic">{children}</em>,
-  code: ({ children }) => <span className="rounded bg-secondary px-1 py-0.5 font-sans text-[0.88em]">{children}</span>,
-  blockquote: ({ children }) => <blockquote className="my-3 border-l-2 border-border pl-4 text-muted-foreground">{children}</blockquote>,
+  code: ({ className, children }) =>
+    /language-/.test(className ?? "") || String(children).includes("\n") ? <code>{children}</code> : <span className="rounded bg-secondary px-1 py-0.5 font-sans text-[0.9em]">{children}</span>,
   hr: () => <div className="my-4" />,
   a: ({ href, children }) => <CiteLink href={href}>{children}</CiteLink>,
 };
@@ -811,6 +821,29 @@ function MessageFooter({ text, sources, at }: { text: string; sources?: Source[]
   );
 }
 
+/** The link a source points to: its URL, or a bare domain written as its title ("frostline.in/warranty"). */
+function sourceLink(s: Source): string | undefined {
+  if (s.url) return s.url;
+  const m = s.title.trim().match(/^(?:https?:\/\/)?(?:www\.)?(?:[a-z0-9-]+\.)+([a-z]{2,})(\/\S*)?$/i);
+  if (!m) return undefined;
+  if (!m[2] && /^(md|txt|pdf|png|jpe?g|webp|gif|heic|docx?|eml|msg|csv|json|xlsx?|pptx?|rtf|pages|zip)$/i.test(m[1])) return undefined;
+  return s.title.trim().startsWith("http") ? s.title.trim() : `https://${s.title.trim()}`;
+}
+
+/** The website's own icon before a web source's title; nothing for emails and files. */
+function SiteIcon({ source, className }: { source: Source; className?: string }) {
+  const [failed, setFailed] = useState(false);
+  const link = sourceLink(source);
+  if (!link || failed) return null;
+  let host = "";
+  try {
+    host = new URL(link).hostname.replace(/^www\./, "");
+  } catch {
+    return null;
+  }
+  return <img src={`https://icons.duckduckgo.com/ip3/${host}.ico`} alt="" onError={() => setFailed(true)} className={cn("size-3.5 flex-none rounded-[3px]", className)} draggable={false} />;
+}
+
 function Citation({ n, source, onHover, onOpen }: { n: number; source?: Source; onHover: (on: boolean) => void; onOpen: () => void }) {
   // Opens on hover only and stays while the pointer is on the number or the card. Focus doesn't
   // open it, so clicking (which focuses the button) never leaves it stuck open.
@@ -844,11 +877,11 @@ function Citation({ n, source, onHover, onOpen }: { n: number; source?: Source; 
       <HoverCardContent side="top" align="start" className="w-80 font-sans" onFocusOutside={(e) => e.preventDefault()}>
         <div className="flex items-center gap-2">
           <span className="inline-flex size-5 flex-none items-center justify-center rounded-[5px] bg-secondary text-[10px] font-semibold tabular-nums">{n}</span>
+          <SiteIcon source={source} className="size-4" />
           <span className="min-w-0 flex-1 truncate text-[13px] font-medium" title={source.title}>
             {source.title}
           </span>
         </div>
-        {source.url && <div className="mt-0.5 truncate pl-7 text-[11px] text-muted-foreground">{source.url}</div>}
         {source.excerpt && <p className="mt-2.5 text-[13px] leading-relaxed text-muted-foreground">“{source.excerpt}”</p>}
         <button type="button" onClick={go} className="mt-3 text-[12px] font-medium text-primary hover:underline">
           Open source

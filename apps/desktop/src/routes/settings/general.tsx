@@ -1,5 +1,8 @@
 import { ComputerIcon, Moon02Icon, Sun03Icon, Tick02Icon } from "@hugeicons/core-free-icons";
 import { Icon } from "@/components/icon";
+import { AccentPicker } from "@/components/accent-picker";
+import { Combobox } from "@/components/combobox";
+import { ACCENTS, FONTS, GOOGLE_FONTS, READING, fontLabel, fontStack, type AccentId, type ReadingId } from "@/lib/appearance";
 import { Segmented } from "@/components/segmented";
 import type { AutonomyMode } from "@/lib/store";
 import { modeMeta, useStore } from "@/lib/store";
@@ -10,7 +13,7 @@ import { Button } from "@/components/ui/button";
 import { useNavigate } from "react-router";
 
 export function GeneralSettings() {
-  const { mode, setMode, theme, setTheme, paused, setPaused } = useStore();
+  const { mode, setMode, theme, setTheme, paused, setPaused, appearance, setAppearance } = useStore();
   const navigate = useNavigate();
 
   return (
@@ -75,6 +78,67 @@ export function GeneralSettings() {
             { value: "light", label: <><Icon icon={Sun03Icon} className="size-3.5" />Light</> },
             { value: "dark", label: <><Icon icon={Moon02Icon} className="size-3.5" />Dark</> },
           ]}
+        />
+        <Row
+          label="Interface font"
+          hint="Menus, buttons and everything you type."
+          control={
+            <Combobox
+              className="w-56"
+              value={fontLabel(appearance.font)}
+              options={[
+                ...(Object.keys(FONTS) as (keyof typeof FONTS)[]).map((f) => ({ value: FONTS[f].label })),
+                ...GOOGLE_FONTS.map((g) => ({ value: g })),
+              ]}
+              onChange={(label) => {
+                const built = (Object.keys(FONTS) as (keyof typeof FONTS)[]).find((f) => FONTS[f].label === label);
+                if (built) setAppearance({ font: built });
+                else if (GOOGLE_FONTS.includes(label)) setAppearance({ font: `g:${label}` });
+              }}
+            />
+          }
+        />
+        <Row
+          label="Reco's replies"
+          hint="How replies, plans and headings read."
+          control={
+            <Segmented
+              value={appearance.reading}
+              onChange={(v) => setAppearance({ reading: v as ReadingId })}
+              ariaLabel="Reply typeface"
+              options={(Object.keys(READING) as ReadingId[]).map((r) => ({
+                value: r,
+                label: <span style={{ fontFamily: r === "serif" ? READING.serif.stack : fontStack(appearance.font) }}>{READING[r].label}</span>,
+              }))}
+            />
+          }
+        />
+        <Row
+          label="Accent colour"
+          hint="Buttons, links and highlights."
+          control={
+            <div className="flex items-center gap-2" role="radiogroup" aria-label="Accent colour">
+              {(Object.keys(ACCENTS) as AccentId[]).map((a) => (
+                <button
+                  key={a}
+                  type="button"
+                  role="radio"
+                  aria-checked={appearance.accent === a}
+                  aria-label={ACCENTS[a].label}
+                  title={ACCENTS[a].label}
+                  onClick={() => setAppearance({ accent: a })}
+                  className={cn(
+                    "inline-flex size-7 items-center justify-center rounded-full transition-transform hover:scale-110",
+                    appearance.accent === a && "ring-2 ring-foreground/70 ring-offset-2 ring-offset-background",
+                  )}
+                  style={{ background: ACCENTS[a].swatch }}
+                >
+                  {appearance.accent === a && <Icon icon={Tick02Icon} className="size-3.5 text-white" strokeWidth={2.4} />}
+                </button>
+              ))}
+              <AccentPicker active={appearance.accent === "custom"} color={appearance.customAccent} onChange={(hex) => setAppearance({ accent: "custom", customAccent: hex })} />
+            </div>
+          }
         />
       </Section>
     </>

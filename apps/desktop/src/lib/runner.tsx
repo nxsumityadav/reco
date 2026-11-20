@@ -46,7 +46,7 @@ export type Row = { id: string; at: string } & (
   | { type: "user"; text: string; fileIds?: string[]; delivery?: "queued" | "seen" }
   | { type: "agent"; text: string; sources?: Source[] }
   | { type: "tools"; title: string; steps: ToolStep[] }
-  | { type: "agents"; helpers: { task: string; status: "running" | "done" | "failed"; tools: number; secs?: number; finding?: string }[] }
+  | { type: "agents"; helpers: { title?: string; task: string; status: "running" | "done" | "failed"; tools: number; secs?: number; finding?: string }[] }
   | { type: "question"; question: string; why?: string; options: string[]; acceptFiles?: boolean; answer?: string; status: "pending" | "answered" | "skipped" }
   | { type: "approval"; tool: string; channel: Channel; title: string; args: Record<string, unknown>; reason: string; status: "pending" | "approved" | "declined" }
   | { type: "artifact"; fileId: string; name: string; caption?: string }
@@ -103,6 +103,25 @@ export interface RunnerStatus {
   search: string;
   /** Today's AI use: tokens, and ₹ at Sarvam's prices (0 for other providers). */
   usage?: { input: number; cached: number; output: number; inr: number; calls: number };
+}
+
+export interface StorageConfig {
+  provider: "b2" | "r2" | "s3";
+  endpoint: string;
+  bucket: string;
+  keyId: string;
+  secret: string;
+  prefix?: string;
+}
+export interface StorageStatus {
+  configured: boolean;
+  provider: StorageConfig["provider"] | null;
+  bucket: string | null;
+  synced: number;
+  total: number;
+  error: string | null;
+  usedBytes: number;
+  limits: { fileMb: number; storageMb: number; filesPerCase: number; activeCases: number };
 }
 
 export interface UsageTotals {
@@ -205,6 +224,9 @@ export class Api {
   wipeMemory = () => this.req("/memory/wipe", { method: "POST" });
   regenerateMemory = () => this.req("/memory/regenerate", { method: "POST" });
   wipeData = () => this.req("/data/wipe", { method: "POST" });
+  storage = () => this.req<StorageStatus>("/storage");
+  storageTest = (cfg: StorageConfig) => this.req<{ ok: boolean; error?: string }>("/storage/test", { method: "POST", body: JSON.stringify(cfg) });
+  storageSync = () => this.req<StorageStatus>("/storage/sync", { method: "POST" });
   usage = (range: number | { from: string; to: string } = 30) =>
     this.req<{ days: UsageDay[] }>(typeof range === "number" ? `/usage?days=${range}` : `/usage?from=${range.from}&to=${range.to}`);
   deleteAll = () => this.req("/all", { method: "DELETE" });

@@ -16,3 +16,9 @@ test("a source without a quote is just a title", () => {
   const r = splitSources("Done [1].\n\nSources:\n1. invoice.txt");
   assert.deepEqual(r.sources, [{ title: "invoice.txt", url: undefined, excerpt: undefined }]);
 });
+
+test("a bare domain title becomes a link", () => {
+  const r = splitSources('Done.\n\nSources:\n1. frostline.in/warranty — "1 year comprehensive warranty"\n2. Re: Warranty claim #4471 — "not covered"');
+  assert.equal(r.sources?.[0].url, "https://frostline.in/warranty");
+  assert.equal(r.sources?.[1].url, undefined);
+});

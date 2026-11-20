@@ -19,6 +19,7 @@ import { SettingsLayout } from "@/routes/settings/layout";
 import { ModelsSettings } from "@/routes/settings/models";
 import { PrivacySettings } from "@/routes/settings/privacy";
 import { ProfileSettings } from "@/routes/settings/profile";
+import { SupportSettings } from "@/routes/settings/support";
 import { UsageSettings } from "@/routes/settings/usage";
 import "./index.css";
 
@@ -43,6 +44,7 @@ const router = createHashRouter([
           { path: "browser", element: <Navigate to="/settings/connectors" replace /> },
           { path: "usage", element: <UsageSettings /> },
           { path: "privacy", element: <PrivacySettings /> },
+          { path: "support", element: <SupportSettings /> },
         ],
       },
     ],

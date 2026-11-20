@@ -1,4 +1,5 @@
-import { join } from "node:path";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { splitSources } from "./sources";
 import { AIMessage, HumanMessage, type BaseMessage } from "@langchain/core/messages";
 import { tool, type StructuredToolInterface } from "@langchain/core/tools";
@@ -26,12 +27,14 @@ import { z } from "zod";
 import { findAgentBrowser, localBrowser, refreshShot, typeIntoFocused } from "./browser";
 import { seedMemory } from "./onboarding";
 import { readUrl } from "./reader";
+import { LIMITS } from "./limits";
+import { FileSync, parseStorage, type StorageConfig } from "./storage";
 import { FileSaver } from "./saver";
 import type { CaseRow, Source, Store, ThreadRow, ToolStepRow } from "./store";
 
 export interface Secrets {
   models: (ModelConfig & { label?: string })[];
-  services: Partial<Record<"composio" | "tinyfish" | "firecrawl" | "tavily" | "exa" | "brave" | "browserbase" | "steel", string>>;
+  services: Partial<Record<"composio" | "tinyfish" | "firecrawl" | "tavily" | "exa" | "brave" | "browserbase" | "steel" | "storage", string>>;
   vault: Partial<Record<"email" | "phone" | "address" | "pin_code", string>>;
 }
 
@@ -159,6 +162,51 @@ export class Runner {
     private emit: Emit,
   ) {
     this.saver = new FileSaver(store.p("checkpoints.json"));
+  }
+
+  /** Mirror files that aren't in file storage yet. One pass at a time; errors wait for the next. */
+  private syncing = false;
+  private syncError: string | null = null;
+  fileSync(): FileSync | null {
+    const cfg = parseStorage(this.secrets.services.storage);
+    return cfg ? new FileSync(cfg) : null;
+  }
+  async syncFiles() {
+    const sync = this.fileSync();
+    if (!sync || this.syncing) return;
+    this.syncing = true;
+    try {
+      for (const f of this.store.files().filter((x) => !x.remote && x.caseId !== "inbox")) {
+        const key = sync.key(`cases/${f.caseId}/${f.id}-${f.name}`);
+        const abs = this.store.p(f.path);
+        if (!existsSync(abs)) continue;
+        await sync.put(key, readFileSync(abs), f.kind === "pdf" ? "application/pdf" : f.kind === "image" ? "image/*" : "text/plain; charset=utf-8");
+        this.store.markSynced(f.id, key);
+      }
+      this.syncError = null;
+    } catch (e) {
+      this.syncError = e instanceof Error ? e.message : String(e);
+    } finally {
+      this.syncing = false;
+    }
+  }
+  /** Bring back a file that's in storage but missing on this Mac (a new Mac, a cleared folder). */
+  async restoreFile(id: string) {
+    const f = this.store.file(id);
+    const sync = this.fileSync();
+    if (!f?.remote || !sync || existsSync(this.store.p(f.path))) return;
+    const bytes = await sync.get(f.remote);
+    mkdirSync(dirname(this.store.p(f.path)), { recursive: true });
+    writeFileSync(this.store.p(f.path), bytes);
+  }
+  storageStatus() {
+    const cfg = parseStorage(this.secrets.services.storage);
+    const files = this.store.files().filter((f) => f.caseId !== "inbox");
+    const usedBytes = this.store.files().reduce((n, f) => n + f.size, 0);
+    return { configured: !!cfg, provider: cfg?.provider ?? null, bucket: cfg?.bucket ?? null, synced: files.filter((f) => f.remote).length, total: files.length, error: this.syncError, usedBytes, limits: LIMITS };
+  }
+  async testStorage(cfg: StorageConfig) {
+    await new FileSync(cfg).test();
   }
 
   status() {
@@ -397,11 +445,11 @@ export class Runner {
   private stepsRow = new Map<string, string>(); // caseId -> current "tools" row id
 
   /** Shows a set of parallel helpers as one card and keeps each helper's row live. */
-  private helperRow(caseId: string, tasks: string[]) {
+  private helperRow(caseId: string, tasks: { title: string; task: string }[]) {
     // The helpers' card comes after the steps so far; later steps start a new block below it.
     this.stepsRow.delete(caseId);
     const t0 = Date.now();
-    const id = this.store.push(caseId, { type: "agents", helpers: tasks.map((task) => ({ task, status: "running" as const, tools: 0 })) }).id;
+    const id = this.store.push(caseId, { type: "agents", helpers: tasks.map((t) => ({ title: t.title, task: t.task, status: "running" as const, tools: 0 })) }).id;
     this.emit({ type: "case", caseId });
     return (i: number, e: import("@reco/agent").HelperEvent) => {
       const row = this.store.thread(caseId).find((r) => r.id === id);
@@ -607,6 +655,7 @@ export class Runner {
 
   /** Periodic wake-up: cases whose next check is due run again. */
   tick() {
+    void this.syncFiles();
     const now = new Date().toISOString();
     for (const c of this.store.cases()) {
       // Stuck on a question with no text while every visible question is answered: move on.

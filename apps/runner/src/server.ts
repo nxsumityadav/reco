@@ -1,3 +1,4 @@
+import { LIMITS, uploadBlocked } from "./limits";
 import { createReadStream, existsSync, readFileSync, statSync } from "node:fs";
 import { Hono } from "hono";
 import { cors } from "hono/cors";
@@ -129,7 +130,8 @@ export function createServer(opts: { store: Store; runner: () => Runner; token: 
     const out = [];
     for (const v of form.getAll("file")) {
       if (typeof v === "string") continue;
-      if (v.size > 25 * 1024 * 1024) throw new Error(`${v.name} is larger than 25 MB`);
+      const blocked = uploadBlocked(v.size, store.files(caseId).length + out.length, store.files().reduce((n, f) => n + f.size, 0));
+      if (blocked) return c.json({ error: blocked, limit: true }, 413);
       const bytes = Buffer.from(await v.arrayBuffer());
       const { kind, text } = await extract(v.name, bytes);
       const { text: _t, ...row } = store.addFile(caseId, v.name, bytes, { kind, origin: "you", text });
@@ -143,9 +145,10 @@ export function createServer(opts: { store: Store; runner: () => Runner; token: 
     if (!f) return c.json({ error: "not found" }, 404);
     return c.json(f);
   });
-  app.get("/files/:id/raw", (c) => {
+  app.get("/files/:id/raw", async (c) => {
     const f = store.file(c.req.param("id"));
     if (!f) return c.json({ error: "not found" }, 404);
+    await opts.runner().restoreFile(f.id).catch(() => {});
     const abs = store.p(f.path);
     const type = f.kind === "pdf" ? "application/pdf" : f.kind === "image" ? "image/*" : "text/plain; charset=utf-8";
     return new Response(createReadStream(abs) as unknown as ReadableStream, {
@@ -184,6 +187,21 @@ export function createServer(opts: { store: Store; runner: () => Runner; token: 
       return c.json({ days: store.usageHistory(Math.min(366, n), b) });
     }
     return c.json({ days: store.usageHistory(Math.min(366, Math.max(1, Number(c.req.query("days") ?? 30)))) });
+  });
+  // File storage (Backblaze B2 / Cloudflare R2 / S3): test a bucket before saving its key, and status.
+  app.post("/storage/test", async (c) => {
+    const cfg = await c.req.json();
+    try {
+      await opts.runner().testStorage(cfg);
+      return c.json({ ok: true });
+    } catch (e) {
+      return c.json({ ok: false, error: e instanceof Error ? e.message : String(e) }, 400);
+    }
+  });
+  app.get("/storage", (c) => c.json(opts.runner().storageStatus()));
+  app.post("/storage/sync", async (c) => {
+    await opts.runner().syncFiles();
+    return c.json(opts.runner().storageStatus());
   });
   app.get("/memory", (c) => c.json({ files: store.memory(), log: store.memoryLog() }));
   app.put("/memory", async (c) => {

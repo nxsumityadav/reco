@@ -1,4 +1,5 @@
 import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
+import { applyAppearance, readAppearance, saveAppearance, type Appearance } from "@/lib/appearance";
 import { useRunner, type Settings } from "@/lib/runner";
 
 export type AutonomyMode = Settings["mode"];
@@ -13,6 +14,8 @@ interface Store {
   setMemoryAuto: (v: boolean) => void;
   theme: Theme;
   setTheme: (t: Theme) => void;
+  appearance: Appearance;
+  setAppearance: (a: Partial<Appearance>) => void;
 }
 
 const Ctx = createContext<Store | null>(null);
@@ -35,15 +38,20 @@ export const modeMeta: Record<AutonomyMode, { label: string; short: string; desc
 export function StoreProvider({ children }: { children: ReactNode }) {
   const { api, state, refresh } = useRunner();
   const [theme, setThemeState] = useState<Theme>(readTheme);
+  const [appearance, setAppearanceState] = useState<Appearance>(readAppearance);
   const s = state?.settings;
 
   useEffect(() => {
     const mq = window.matchMedia("(prefers-color-scheme: dark)");
-    const apply = () => document.documentElement.classList.toggle("dark", theme === "dark" || (theme === "system" && mq.matches));
+    const apply = () => {
+      const dark = theme === "dark" || (theme === "system" && mq.matches);
+      document.documentElement.classList.toggle("dark", dark);
+      applyAppearance(appearance, dark);
+    };
     apply();
     mq.addEventListener("change", apply);
     return () => mq.removeEventListener("change", apply);
-  }, [theme]);
+  }, [theme, appearance]);
 
   const value = useMemo<Store>(() => {
     const patch = (p: Partial<Settings>) => void api?.patchSettings(p).then(refresh);
@@ -63,8 +71,14 @@ export function StoreProvider({ children }: { children: ReactNode }) {
           /* ignore */
         }
       },
+      appearance,
+      setAppearance: (p) => {
+        const next = { ...appearance, ...p };
+        setAppearanceState(next);
+        saveAppearance(next);
+      },
     };
-  }, [api, s, theme, refresh]);
+  }, [api, s, theme, appearance, refresh]);
 
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }

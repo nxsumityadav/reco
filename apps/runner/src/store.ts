@@ -41,6 +41,8 @@ export interface Source {
 }
 
 export interface HelperRow {
+  /** A few words for the row; `task` is the full question. */
+  title?: string;
   task: string;
   status: "running" | "done" | "failed";
   /** Tool calls it made so far. */
@@ -121,6 +123,8 @@ export interface FileRow {
   path: string; // relative to the data folder
   text: string; // extracted text for the model
   createdAt: string;
+  /** Object key in the user's file storage (B2 / R2) once mirrored there. */
+  remote?: string;
 }
 
 export interface Settings {
@@ -249,6 +253,14 @@ export class Store {
     for (const e of readdirSync(this.root)) rmSync(join(this.root, e), { recursive: true, force: true });
     for (const d of ["threads", "files", "memory", "audit"]) mkdirSync(join(this.root, d), { recursive: true });
     writeFileSync(this.p("memory/MEMORY.md"), "# Memory\n\nWhat Reco has learned about you and the brands you deal with.\n");
+  }
+
+  /** Mark a file as mirrored to file storage under `remote`. */
+  markSynced(fileId: string, remote: string) {
+    this.write(
+      "files.json",
+      this.read<FileRow[]>("files.json", []).map((f) => (f.id === fileId ? { ...f, remote } : f)),
+    );
   }
 
   /** Move an upload made before the case existed ("inbox") into the case. */

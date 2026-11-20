@@ -32,7 +32,12 @@ export function splitSources(text: string): { text: string; sources?: Source[] }
         title = l.replace(/[“"].*[”"]/, "");
       }
       title = title.replace(url ?? "", "").replace(/[\s—–:-]+$/, "").trim();
-      return { title: title || url || l, url, excerpt: quote || undefined };
+      // A bare domain as the title ("frostline.in/warranty", "indiankanoon.org/doc/123") is a link too.
+      const bare = !url ? title.match(/^(?:www\.)?((?:[a-z0-9-]+\.)+([a-z]{2,}))(\/\S*)?$/i) : null;
+      const fileExt = /^(md|txt|pdf|png|jpe?g|webp|gif|heic|docx?|eml|msg|csv|json|xlsx?|pptx?|rtf|pages|zip)$/i;
+      if (bare && fileExt.test(bare[2]) && !bare[3]) bare.length = 0;
+      const link = url ?? (bare?.length ? `https://${title.replace(/^https?:\/\//, "")}` : undefined);
+      return { title: title || url || l, url: link, excerpt: quote || undefined };
     });
   return { text: text.slice(0, m.index).trim(), sources };
 }
