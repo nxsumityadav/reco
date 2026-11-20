@@ -1,0 +1,46 @@
+<svg width="46" height="45" viewBox="0 0 46 45" fill="none" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <!-- Mesh in the style of the newer macOS / iOS icons: warm light from the top,
+         a cyan glow from the left, deep violet-indigo pooling bottom-right. -->
+    <linearGradient id="base" x1="12" y1="0" x2="34" y2="44" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#8F8CFF"/>
+      <stop offset="1" stop-color="#5B55F0"/>
+    </linearGradient>
+    <radialGradient id="warm" cx="0" cy="0" r="1" gradientUnits="userSpaceOnUse" gradientTransform="translate(31.8 0.4) rotate(90) scale(24 26.4)">
+      <stop stop-color="#FFECD6" stop-opacity="0.9"/>
+      <stop offset="1" stop-color="#FFECD6" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="cyan" cx="0" cy="0" r="1" gradientUnits="userSpaceOnUse" gradientTransform="translate(1 18) rotate(90) scale(30.8 26.4)">
+      <stop stop-color="#6ED2EB" stop-opacity="0.85"/>
+      <stop offset="1" stop-color="#6ED2EB" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="violet" cx="0" cy="0" r="1" gradientUnits="userSpaceOnUse" gradientTransform="translate(45 44.4) rotate(-135) scale(35)">
+      <stop stop-color="#7A5CFF"/>
+      <stop offset="1" stop-color="#7A5CFF" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="edge" x1="23" y1="0.36" x2="23" y2="44.36" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#FFFFFF" stop-opacity="0.55"/>
+      <stop offset="0.4" stop-color="#FFFFFF" stop-opacity="0.08"/>
+      <stop offset="1" stop-color="#281470" stop-opacity="0.35"/>
+    </linearGradient>
+    <filter id="glyph" x="0" y="0" width="46" height="45" filterUnits="userSpaceOnUse" color-interpolation-filters="sRGB">
+      <feDropShadow dx="0" dy="0.8" stdDeviation="0.9" flood-color="#1E0F5A" flood-opacity="0.35"/>
+    </filter>
+    <clipPath id="tile">
+      <rect x="1" y="0.358643" width="44" height="44" rx="9.5"/>
+    </clipPath>
+  </defs>
+
+  <g clip-path="url(#tile)">
+    <rect x="1" y="0.358643" width="44" height="44" fill="url(#base)"/>
+    <rect x="1" y="0.358643" width="44" height="44" fill="url(#warm)"/>
+    <rect x="1" y="0.358643" width="44" height="44" fill="url(#cyan)"/>
+    <rect x="1" y="0.358643" width="44" height="44" fill="url(#violet)"/>
+    <g filter="url(#glyph)">
+      <rect opacity="0.45" x="12.6328" y="11.988" width="20.741" height="20.741" rx="4.1482" fill="white"/>
+      <rect opacity="0.25" x="9" y="15.6177" width="20.741" height="20.741" rx="4.1482" fill="white"/>
+      <rect x="16.2578" y="8.3584" width="20.741" height="20.741" rx="4.1482" fill="white"/>
+    </g>
+  </g>
+  <rect x="1.45" y="0.808643" width="43.1" height="43.1" rx="9.05" stroke="url(#edge)" stroke-width="0.9"/>
+</svg>

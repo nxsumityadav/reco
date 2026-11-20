@@ -1,0 +1,63 @@
+@import "tailwindcss";
+@import "@fontsource-variable/inter";
+@import "@fontsource-variable/source-serif-4";
+
+@theme {
+  --font-sans: "Inter Variable", ui-sans-serif, system-ui, sans-serif;
+  --font-serif: "Source Serif 4 Variable", ui-serif, Georgia, serif;
+
+  /* Reco: warm paper neutrals, indigo from the logo as the one accent */
+  --color-paper: oklch(0.982 0.004 85);
+  --color-sand: oklch(0.955 0.006 85);
+  --color-sand-2: oklch(0.93 0.008 85);
+  --color-ink: oklch(0.235 0.008 70);
+  --color-ink-soft: oklch(0.42 0.01 70);
+  --color-muted: oklch(0.53 0.01 70);
+  --color-accent: oklch(0.535 0.215 274);
+  --color-accent-deep: oklch(0.47 0.21 274);
+  --color-ok: oklch(0.55 0.12 155);
+  --color-ok-soft: oklch(0.95 0.03 155);
+  --color-bad: oklch(0.56 0.19 27);
+}
+
+@layer base {
+  html {
+    font-family: var(--font-sans);
+    font-feature-settings: "cv11", "ss01";
+    -webkit-font-smoothing: antialiased;
+    scroll-behavior: smooth;
+    scroll-padding-top: 88px;
+  }
+  body {
+    background: var(--color-paper);
+    color: var(--color-ink);
+  }
+  ::selection {
+    background: oklch(0.535 0.215 274 / 0.18);
+  }
+  :focus-visible {
+    outline: 2px solid oklch(0.535 0.215 274 / 0.55);
+    outline-offset: 2px;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    html { scroll-behavior: auto; }
+  }
+}
+
+/* Long-form text on the legal pages, kept out of the demo stage */
+.prose-reco :where(h2):not(:where(.ss-stage *)) {
+  margin: 2.5rem 0 0.75rem;
+  font-family: var(--font-serif);
+  font-size: 1.375rem;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+.prose-reco :where(p, li):not(:where(.ss-stage *)) {
+  color: var(--color-ink-soft);
+  line-height: 1.7;
+}
+.prose-reco :where(p + p, p + ul, ul + p) { margin-top: 0.875rem; }
+.prose-reco :where(ul) { margin-top: 0.75rem; padding-left: 1.25rem; list-style: disc; display: grid; gap: 0.5rem; }
+.prose-reco :where(a) { color: var(--color-accent); text-underline-offset: 3px; }
+.prose-reco :where(a):hover { text-decoration: underline; }
+.prose-reco :where(strong) { color: var(--color-ink); font-weight: 600; }

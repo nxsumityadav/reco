@@ -4,8 +4,22 @@
     {
       "name": "desktop-ui",
       "runtimeExecutable": "pnpm",
-      "runtimeArgs": ["--filter", "@reco/desktop", "dev"],
+      "runtimeArgs": [
+        "--filter",
+        "@reco/desktop",
+        "dev"
+      ],
       "port": 1420
+    },
+    {
+      "name": "site",
+      "runtimeExecutable": "pnpm",
+      "runtimeArgs": [
+        "--filter",
+        "@reco/site",
+        "dev"
+      ],
+      "port": 4321
     }
   ]
 }

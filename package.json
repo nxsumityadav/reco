@@ -6,6 +6,7 @@
     "dev": "pnpm --filter @reco/desktop dev",
     "desktop": "pnpm --filter @reco/desktop tauri dev",
     "api": "pnpm --filter @reco/api dev",
+    "site": "pnpm --filter @reco/site dev",
     "build": "pnpm -r build",
     "typecheck": "pnpm -r typecheck"
   }

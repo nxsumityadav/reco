@@ -1,0 +1,363 @@
+/* The Reco app, as a stage. Scoped under .rd; kit parts restyled with plain
+   (unlayered) rules, which win over the kit's @layer. */
+
+/* The brand mesh as the ground: warm light from the top, cyan from the left,
+   violet-indigo pooling bottom-right, the way the app icon is lit. Kept pale
+   so the window, not the ground, carries the picture. */
+.rd .ss-stage {
+  overflow: hidden;
+  border-radius: 28px;
+  background:
+    radial-gradient(60% 55% at 62% -6%, rgb(255 226 196 / 0.95), transparent 70%),
+    radial-gradient(55% 70% at -8% 42%, rgb(126 214 236 / 0.75), transparent 70%),
+    radial-gradient(70% 80% at 108% 112%, rgb(110 88 245 / 0.75), transparent 68%),
+    linear-gradient(160deg, #c9c6ff 0%, #a9a4f7 100%);
+}
+
+.rd .rd-win {
+  position: absolute;
+  top: 56px;
+  left: 80px;
+  width: 880px;
+  height: 592px;
+  box-shadow: var(--ss-shadow-hero);
+  border-radius: 14px;
+}
+
+/* No divider lines in Reco: the sidebar is set apart by its tone alone */
+.rd .ss-window__side {
+  border-right: 0;
+  background: var(--ss-canvas);
+}
+.rd .ss-window__bar {
+  border-bottom: 0;
+  box-shadow: none;
+  background: var(--ss-surface);
+}
+.rd .ss-window__heading {
+  font-weight: 600;
+  font-size: 13px;
+}
+
+.rd-icon {
+  flex: none;
+  color: var(--ss-icon);
+}
+
+.rd-logo {
+  flex: none;
+  border-radius: 6px;
+  object-fit: cover;
+}
+
+/* Sidebar */
+.rd-side {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  padding: 2px 12px 0;
+}
+.rd-brand {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 8px;
+  font-family: "Source Serif 4 Variable", ui-serif, Georgia, serif;
+  font-weight: 600;
+  font-size: 16px;
+  letter-spacing: -0.01em;
+  color: var(--ss-text-strong);
+}
+.rd-nav {
+  display: grid;
+  gap: 2px;
+}
+.rd-nav__item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  height: 32px;
+  padding: 0 10px;
+  border-radius: 9px;
+  font-size: 13px;
+  color: var(--ss-text-strong);
+}
+.rd-count {
+  margin-left: auto;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: var(--ss-accent);
+  color: #fff;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 18px;
+  text-align: center;
+  opacity: 0;
+  scale: 0.6;
+  transition: opacity 0.25s ease, scale 0.35s cubic-bezier(0.34, 1.4, 0.64, 1);
+}
+.rd-count[data-on] {
+  opacity: 1;
+  scale: 1;
+}
+.rd-cases {
+  display: grid;
+  gap: 2px;
+}
+.rd-cases__label {
+  padding: 0 10px 6px;
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--ss-text);
+}
+.rd-case {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  height: 34px;
+  padding: 0 8px;
+  border-radius: 9px;
+}
+.rd-case[data-selected] {
+  background: rgb(0 0 0 / 0.055);
+}
+.rd-case__title {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--ss-text-strong);
+  white-space: nowrap;
+}
+
+/* Case status in the toolbar */
+.rd-status {
+  display: inline-flex;
+  align-items: center;
+  height: 24px;
+  padding: 0 10px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 500;
+  white-space: nowrap;
+  transition: background-color 0.4s ease, color 0.4s ease;
+}
+.rd-status[data-tone="warn"] { background: #fbefd9; color: #8a5a12; }
+.rd-status[data-tone="wait"] { background: rgb(0 0 0 / 0.05); color: var(--ss-text); }
+.rd-status[data-tone="ok"] { background: #dcf1e4; color: #1d6a3e; }
+
+/* Content column */
+.rd-body {
+  display: grid;
+  grid-template-rows: 1fr auto;
+  height: 100%;
+  padding: 0 44px 72px;
+  background: var(--ss-surface);
+}
+.rd-thread {
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  gap: 16px;
+  min-height: 0;
+  padding-bottom: 20px;
+  overflow: hidden;
+}
+.rd-past {
+  display: grid;
+  gap: 9px;
+}
+.rd-past__q {
+  justify-self: end;
+}
+
+.rd-me {
+  display: flex;
+  justify-content: flex-end;
+}
+.rd-me .ss-text {
+  max-width: 72%;
+  padding: 9px 14px;
+  border-radius: 18px;
+  background: rgb(0 0 0 / 0.05);
+  color: var(--ss-text-strong);
+  font-size: 13.5px;
+  line-height: 1.45;
+}
+
+.rd-reading {
+  display: block;
+  font-size: 13px;
+  color: var(--ss-text);
+  background: linear-gradient(90deg, var(--ss-text) 30%, #c9c3bb 50%, var(--ss-text) 70%) 0 0 / 200% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  -webkit-text-fill-color: transparent;
+  animation: rd-shimmer 1.6s linear infinite;
+}
+@keyframes rd-shimmer {
+  to { background-position: -200% 0; }
+}
+
+.rd-answer {
+  font-size: 13.5px;
+  line-height: 1.55;
+  color: var(--ss-text-strong);
+}
+
+/* The approval card, as the app draws it: a soft ring, no shadow */
+.rd-card {
+  display: grid;
+  gap: 12px;
+  padding: 16px;
+  border-radius: 16px;
+  background: #fff;
+  box-shadow: 0 0 0 1px rgb(0 0 0 / 0.07);
+  transition: opacity 0.5s ease;
+}
+.rd-card[data-done] {
+  opacity: 0.72;
+}
+.rd-card__head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.rd-card__who {
+  display: grid;
+  gap: 2px;
+  line-height: 1.3;
+}
+.rd-card__title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ss-text-strong);
+}
+.rd-card__to {
+  font-size: 12px;
+  color: var(--ss-text);
+}
+.rd-card__body {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.55;
+  color: var(--ss-text-strong);
+}
+.rd-card__actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.rd .rd-send {
+  height: 30px;
+  padding-inline: 12px 14px;
+  border-radius: 9px;
+  font-size: 13px;
+  font-weight: 500;
+}
+.rd .rd-send .rd-icon {
+  color: #fff;
+}
+.rd .rd-send[data-state="sent"] {
+  background: #2f8a55;
+}
+.rd .rd-send .ss-check__ring { stroke: rgb(255 255 255 / 0.4); }
+.rd .rd-send .ss-check__arc { stroke: #fff; }
+.rd-ghost {
+  display: inline-grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  border-radius: 9px;
+  transition: opacity 0.3s ease;
+}
+.rd-ghost[data-hide] {
+  opacity: 0;
+}
+
+/* Flipkart's answer: the payoff */
+.rd-reply {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 14px 16px;
+  border-radius: 16px;
+  background: #eef7f1;
+}
+.rd-reply__text {
+  display: grid;
+  gap: 3px;
+  flex: 1;
+  line-height: 1.3;
+}
+.rd-reply__title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ss-text-strong);
+}
+.rd-reply__line {
+  font-size: 13px;
+  color: #3b5a47;
+}
+.rd .rd-reply__check .ss-check__fill { fill: #2f8a55; }
+.rd .rd-reply__check .ss-check__ring { stroke: #2f8a55; }
+
+/* Composer: a soft field, no shadow */
+.rd .rd-composer .ss-field__box {
+  min-height: 48px;
+  padding: 0 8px 0 16px;
+  border-radius: 16px;
+  background: #fff;
+  box-shadow: 0 0 0 1px rgb(0 0 0 / 0.08);
+  font-size: 13.5px;
+}
+.rd .rd-composer[data-focused] .ss-field__box {
+  box-shadow: 0 0 0 1px rgb(80 72 229 / 0.45);
+}
+.rd-composer__tools {
+  display: inline-flex;
+  align-items: center;
+  gap: 12px;
+}
+.rd-composer__send {
+  display: inline-grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  border-radius: 10px;
+  background: rgb(0 0 0 / 0.08);
+  transition: background-color 0.2s ease;
+}
+.rd-composer__send .rd-icon {
+  color: #fff;
+}
+.rd-composer__send[data-ready] {
+  background: var(--ss-accent);
+}
+
+/* Phone column: the case alone, a gutter each side, no sidebar */
+.rd .ss-stage[data-layout="compact"] {
+  border-radius: 22px;
+}
+.rd .ss-stage[data-layout="compact"] .rd-win {
+  top: 24px;
+  left: 16px;
+  width: 326px;
+  height: 576px;
+}
+.rd .ss-stage[data-layout="compact"] .rd-body {
+  padding: 0 16px 56px;
+}
+.rd .ss-stage[data-layout="compact"] .rd-me .ss-text {
+  max-width: 86%;
+}
+
+/* The thread scrolls under the title bar: older messages fade out at its top */
+.rd .rd-thread {
+  -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 40px);
+  mask-image: linear-gradient(to bottom, transparent 0, #000 40px);
+}
+.rd .rd-card__head .rd-logo {
+  border-radius: 0;
+  object-fit: contain;
+}
