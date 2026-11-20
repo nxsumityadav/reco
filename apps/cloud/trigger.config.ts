@@ -26,7 +26,7 @@ const WORKER_ENV = [
 ];
 
 export default defineConfig({
-  project: process.env.TRIGGER_PROJECT_REF ?? "",
+  project: process.env.TRIGGER_PROJECT_REF || "proj_yzewnxdbtqmypsyfjolh",
   runtime: "node-22",
   dirs: ["./src/trigger"],
   logLevel: "info",
