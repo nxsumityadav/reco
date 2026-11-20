@@ -31,3 +31,7 @@ Copy `.env.example` to `.env.local` and fill in your Supabase dev project.
 Questions, feedback or anything not working: **wrk.sumit@gmail.com**
 
 Security issues: see [SECURITY.md](SECURITY.md).
+
+## Data credits
+
+- Indian states and cities: [GeoNames](https://www.geonames.org), licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Bundled in `apps/desktop/src/data/india-places.json`.
