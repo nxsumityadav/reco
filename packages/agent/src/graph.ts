@@ -9,7 +9,15 @@ import { wrapIfUntrusted, type GuardedTool } from "./tools";
 
 /** What the graph pauses with. The API turns these into Approvals / questions in the app. */
 export type Pause =
-  | { type: "question"; question: string; why: string; options: string[]; acceptFiles?: boolean }
+  | {
+      type: "question";
+      question: string;
+      why: string;
+      options: string[];
+      acceptFiles?: boolean;
+      /** Several questions asked together: the app shows them all at once. */
+      batch?: { id: string; index: number; all: { question: string; why: string; options: string[]; acceptFiles?: boolean }[] };
+    }
   | { type: "approval"; tool: string; args: Record<string, unknown>; reason: string }
   | { type: "handoff"; reason: string };
 
@@ -134,14 +142,20 @@ export function buildCaseGraph(o: BuildOptions) {
 
     // Pause for everything that needs the user, in order. On resume, interrupt() returns the
     // stored answers and execution continues below.
+    const asks = planned.filter((p) => p.name === "ask_user");
+    const asQuestion = (a: Record<string, unknown>) => ({
+      question: String(a.question),
+      why: String(a.why ?? ""),
+      options: (a.options as string[]) ?? [],
+      acceptFiles: Boolean(a.accept_files),
+    });
+    const batch = asks.length > 1 ? { id: asks[0].id, all: asks.map((a) => asQuestion(a.args)) } : undefined;
     for (const p of planned) {
       if (p.name === "ask_user") {
         p.resume = interrupt<Pause, Resume>({
           type: "question",
-          question: String(p.args.question),
-          why: String(p.args.why),
-          options: (p.args.options as string[]) ?? [],
-          acceptFiles: Boolean(p.args.accept_files),
+          ...asQuestion(p.args),
+          ...(batch ? { batch: { ...batch, index: asks.indexOf(p) } } : {}),
         });
       } else if (p.name === "request_handoff") {
         p.resume = interrupt<Pause, Resume>({ type: "handoff", reason: String(p.args.reason) });

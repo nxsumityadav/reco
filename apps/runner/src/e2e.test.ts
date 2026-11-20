@@ -24,6 +24,14 @@ const script = [
   { tool_calls: [{ id: "c1", type: "function", function: { name: "case_update", arguments: JSON.stringify({ title: "Samsung TV warranty claim", brand: "Flipkart", kind: "Warranty" }) } }] },
   { tool_calls: [{ id: "c2", type: "function", function: { name: "ask_user", arguments: JSON.stringify({ question: "Do you have the invoice?", why: "Brands ask for it first.", options: ["Yes", "No"], accept_files: true }) } }] },
   { content: "Thanks. The invoice shows delivery on 14 Aug [1]. I'll write to Flipkart next.\n\nSources:\n1. invoice.txt" },
+  // A second case: two questions asked together.
+  {
+    tool_calls: [
+      { id: "q1", type: "function", function: { name: "ask_user", arguments: JSON.stringify({ question: "Which brand?", why: "To find contacts.", options: ["Amazon", "Flipkart"] }) } },
+      { id: "q2", type: "function", function: { name: "ask_user", arguments: JSON.stringify({ question: "What outcome?", why: "To plan.", options: ["Refund", "Replacement"] }) } },
+    ],
+  },
+  { content: "Got it: a refund from Amazon. I'll draft the first message." },
 ];
 
 function chatReply(i: number) {
@@ -194,4 +202,34 @@ test("memory files are real markdown on disk and editable", async () => {
   assert.ok(m.files.some((f: { path: string; content: string }) => f.path === "preferences.md" && f.content.includes("Firm")));
   const bad = await fetch(`${base}/memory`, { method: "PUT", headers: { authorization: `Bearer ${token}`, "content-type": "application/json" }, body: JSON.stringify({ path: "../escape.md", content: "x" }) });
   assert.equal(bad.status, 400);
+});
+
+test("questions asked together show at once and can be answered in any order", async () => {
+  const created = await api("/cases", { method: "POST", body: JSON.stringify({ text: "I was charged twice" }) });
+  const id = created.id as string;
+  const paused = await until(
+    () => api(`/cases/${id}`),
+    (v) => v.thread.filter((r: { type: string }) => r.type === "question").length === 2 && !v.case.running,
+  );
+  const [brand, outcome] = paused.thread.filter((r: { type: string }) => r.type === "question");
+  assert.equal(brand.question, "Which brand?");
+  assert.equal(outcome.question, "What outcome?");
+  assert.equal(brand.waiting, true, "the agent waits on the first one");
+
+  // Answer the second first: nothing runs yet.
+  await api(`/cases/${id}/rows/${outcome.id}/answer`, { method: "POST", body: JSON.stringify({ answer: "Refund" }) });
+  const mid = await api(`/cases/${id}`);
+  assert.equal(mid.case.running, false);
+  assert.ok(!mid.thread.some((r: { type: string }) => r.type === "agent"));
+
+  // Answer the first: the agent resumes, takes both answers, and replies.
+  await api(`/cases/${id}/rows/${brand.id}/answer`, { method: "POST", body: JSON.stringify({ answer: "Amazon" }) });
+  const done = await until(
+    () => api(`/cases/${id}`),
+    (v) => v.thread.some((r: { type: string }) => r.type === "agent") && !v.case.running,
+  );
+  assert.match(done.thread.find((r: { type: string }) => r.type === "agent").text, /refund from Amazon/);
+  const asked = JSON.stringify(seen[seen.length - 1]);
+  assert.match(asked, /The user answered: Amazon/);
+  assert.match(asked, /The user answered: Refund/);
 });

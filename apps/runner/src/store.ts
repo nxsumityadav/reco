@@ -52,7 +52,21 @@ export type ThreadRow = { id: string; at: string } & (
   | { type: "user"; text: string; fileIds?: string[] }
   | { type: "agent"; text: string; sources?: Source[] }
   | { type: "tools"; title: string; steps: ToolStepRow[] }
-  | { type: "question"; question: string; why: string; options: string[]; acceptFiles?: boolean; answer?: string; status: "pending" | "answered" }
+  | {
+      type: "question";
+      question: string;
+      why: string;
+      options: string[];
+      acceptFiles?: boolean;
+      answer?: string;
+      fileIds?: string[];
+      status: "pending" | "answered";
+      /** Questions asked together share a batch and show as one carousel. */
+      batch?: string;
+      batchIndex?: number;
+      /** The agent is paused on exactly this question. */
+      waiting?: boolean;
+    }
   | {
       type: "approval";
       tool: string;

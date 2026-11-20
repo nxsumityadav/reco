@@ -1,5 +1,8 @@
 import {
   ArrowDown01Icon,
+  ArrowLeft01Icon,
+  ArrowRight01Icon,
+  Copy01Icon,
   Delete02Icon,
   File01Icon,
   PauseIcon,
@@ -8,7 +11,8 @@ import {
   SidebarRightIcon,
   Tick02Icon,
 } from "@hugeicons/core-free-icons";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import ReactMarkdown from "react-markdown";
 import { Navigate, useParams } from "react-router";
 import { toast } from "sonner";
 import { ActionCard } from "@/components/action-card";
@@ -22,6 +26,7 @@ import { ArtifactCard, BrowserCard, BrowserDocked, BrowserFull, HandoffCard, Que
 import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { HoverCard, HoverCardContent, HoverCardTrigger } from "@/components/ui/hover-card";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { errorText, openExternal } from "@/lib/native";
 import { useCase, useRunner, type CaseRow, type FileMeta, type Row, type Source } from "@/lib/runner";
 import { useMedia } from "@/lib/use-media";
@@ -130,12 +135,22 @@ export function CaseRoute() {
 
         <div className="min-h-0 flex-1 overflow-y-auto">
           <div className="mx-auto flex max-w-[720px] flex-col gap-5 px-5 pt-6 pb-44 sm:px-6">
-            {data.thread.map((row, i) => (
-              <div key={row.id} className="arrive" style={{ animationDelay: `${Math.min(i, 10) * 40}ms` }}>
+            {groupQuestions(data.thread).map((item, i) =>
+              Array.isArray(item) ? (
+                <div
+                  key={item[0].id}
+                  className="arrive"
+                  style={{ animationDelay: `${Math.min(i, 10) * 40}ms` }}
+                  data-pending={item.some((q) => q.status === "pending") || undefined}
+                >
+                  <QuestionCarousel caseId={c.id} rows={item} />
+                </div>
+              ) : (
+              <div key={item.id} className="arrive" style={{ animationDelay: `${Math.min(i, 10) * 40}ms` }}>
                 <ThreadItem
                   caseId={c.id}
-                  row={row}
-                  prev={data.thread[i - 1]}
+                  row={item}
+                  prev={data.thread[data.thread.indexOf(item) - 1]}
                   files={data.files}
                   version={version}
                   onPreview={setPreview}
@@ -143,7 +158,8 @@ export function CaseRoute() {
                   onBrowser={() => setBrowserFull(true)}
                 />
               </div>
-            ))}
+              ),
+            )}
             {showWorking && (
               <div className="arrive flex items-center gap-3 pl-0.5 text-[13px]">
                 <Logo className="size-6 animate-pulse" />
@@ -288,7 +304,7 @@ function ThreadItem({
       );
     case "agent":
       return (
-        <div className="flex gap-3">
+        <div className="group/msg flex gap-3">
           <Logo className="mt-1 size-6" />
           <div className="min-w-0 flex-1">
             <CitedText text={row.text} sources={row.sources ?? []} onOpen={onSource} />
@@ -307,6 +323,7 @@ function ThreadItem({
                 ))}
               </div>
             )}
+            <MessageFooter text={row.text} sources={row.sources} at={row.at} />
           </div>
         </div>
       );
@@ -341,31 +358,202 @@ function ThreadItem({
   }
 }
 
-/** Agent prose with [n] citations. Hovering a citation shows the source and highlights the claim it backs. */
+type QuestionRow = Extract<Row, { type: "question" }>;
+
+/** Back-to-back questions become one carousel; everything else stays as it is. */
+function groupQuestions(thread: Row[]): (Row | QuestionRow[])[] {
+  const out: (Row | QuestionRow[])[] = [];
+  for (const row of thread) {
+    const last = out[out.length - 1];
+    if (row.type === "question" && Array.isArray(last)) last.push(row);
+    else if (row.type === "question" && last && !Array.isArray(last) && last.type === "question") out[out.length - 1] = [last, row];
+    else out.push(row);
+  }
+  return out;
+}
+
+/** Several questions at once: one at a time, with arrows and dots, moving on as each is answered. */
+function QuestionCarousel({ caseId, rows }: { caseId: string; rows: QuestionRow[] }) {
+  const firstOpen = () => {
+    const i = rows.findIndex((r) => r.status === "pending");
+    return i < 0 ? rows.length - 1 : i;
+  };
+  const [idx, setIdx] = useState(firstOpen);
+  const [dir, setDir] = useState<1 | -1>(1);
+  const statuses = rows.map((r) => r.status).join(",");
+  // When one is answered, go to the next open question.
+  useEffect(() => {
+    const next = firstOpen();
+    setDir(next >= idx ? 1 : -1);
+    setIdx(next);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [statuses, rows.length]);
+  const go = (i: number) => {
+    if (i < 0 || i >= rows.length) return;
+    setDir(i > idx ? 1 : -1);
+    setIdx(i);
+  };
+  const row = rows[Math.min(idx, rows.length - 1)];
+  const answered = rows.filter((r) => r.status === "answered").length;
+
+  return (
+    <div
+      tabIndex={-1}
+      onKeyDown={(e) => {
+        if ((e.target as HTMLElement).tagName === "INPUT") return;
+        if (e.key === "ArrowRight") go(idx + 1);
+        if (e.key === "ArrowLeft") go(idx - 1);
+      }}
+      className="outline-none"
+    >
+      <div className="mb-3 flex items-center gap-3 pl-9">
+        <span className="text-[12px] font-medium text-muted-foreground tabular-nums">
+          Question {idx + 1} of {rows.length}
+          {answered > 0 && answered < rows.length && <span className="font-normal"> · {answered} answered</span>}
+        </span>
+        <div className="flex items-center gap-1.5" role="tablist" aria-label="Questions">
+          {rows.map((r, i) => (
+            <button
+              key={r.id}
+              type="button"
+              role="tab"
+              aria-selected={i === idx}
+              aria-label={`Question ${i + 1}`}
+              onClick={() => go(i)}
+              className={cn(
+                "h-1.5 rounded-full transition-all duration-300",
+                i === idx ? "w-4 bg-foreground/70" : r.status === "answered" ? "w-1.5 bg-primary/70" : "w-1.5 bg-foreground/20 hover:bg-foreground/40",
+              )}
+            />
+          ))}
+        </div>
+        <div className="ml-auto flex items-center gap-0.5">
+          <Button variant="ghost" size="icon-sm" className="text-muted-foreground" disabled={idx === 0} onClick={() => go(idx - 1)} aria-label="Previous question">
+            <Icon icon={ArrowLeft01Icon} />
+          </Button>
+          <Button variant="ghost" size="icon-sm" className="text-muted-foreground" disabled={idx === rows.length - 1} onClick={() => go(idx + 1)} aria-label="Next question">
+            <Icon icon={ArrowRight01Icon} />
+          </Button>
+        </div>
+      </div>
+      <div key={row.id} className={cn("animate-in fade-in duration-300", dir > 0 ? "slide-in-from-right-4" : "slide-in-from-left-4")}>
+        <QuestionCard caseId={caseId} row={row} />
+      </div>
+    </div>
+  );
+}
+
+/**
+ * Agent replies: real markdown (bold, lists, headings) with [n] citations. Hovering a citation
+ * shows the source and highlights the claim it backs.
+ */
 function CitedText({ text, sources, onOpen }: { text: string; sources: Source[]; onOpen: (s: Source) => void }) {
   const [active, setActive] = useState<number | null>(null);
-  const parts = text.split(/(\[\d+\])/);
-  const nodes: React.ReactNode[] = [];
-  for (let i = 0; i < parts.length; i++) {
-    const part = parts[i];
-    if (/^\[\d+\]$/.test(part)) continue;
-    const next = parts[i + 1]?.match(/^\[(\d+)\]$/)?.[1];
-    const num = next ? Number(next) : null;
-    const cut = num ? Math.max(part.lastIndexOf(". "), part.lastIndexOf(", ")) : -1;
-    const lead = cut > 0 ? part.slice(0, cut + 2) : num ? "" : part;
-    const claim = num ? (cut > 0 ? part.slice(cut + 2) : part) : "";
-    nodes.push(<span key={`t${i}`}>{lead}</span>);
-    if (num) {
-      nodes.push(
-        <span key={`c${i}`} className={cn("rounded-[4px] transition-[background-color] duration-200", active === num && "bg-primary/14")}>
-          {claim}
-        </span>,
-      );
-      const src = sources[num - 1];
-      nodes.push(<Citation key={`n${i}`} n={num} source={src} onHover={(on) => setActive(on ? num : null)} onOpen={() => src && onOpen(src)} />);
+  const md = useMemo(() => withCitationLinks(text), [text]);
+  return (
+    <div className="selectable font-serif text-[16px] leading-[1.65] [&>*:first-child]:mt-0 [&>*:last-child]:mb-0">
+      <ReactMarkdown
+        skipHtml
+        components={{
+          p: ({ children }) => <p className="my-3">{children}</p>,
+          h1: ({ children }) => <div className="mt-5 mb-2 text-[20px] font-semibold">{children}</div>,
+          h2: ({ children }) => <div className="mt-5 mb-2 text-[18px] font-semibold">{children}</div>,
+          h3: ({ children }) => <div className="mt-4 mb-1.5 text-[16px] font-semibold">{children}</div>,
+          ul: ({ children }) => <ul className="my-3 grid gap-1.5">{children}</ul>,
+          ol: ({ children }) => <ol className="my-3 grid list-decimal gap-1.5 pl-6 marker:font-sans marker:text-[14px] marker:text-muted-foreground">{children}</ol>,
+          li: ({ children, node }) =>
+            (node?.position && text.slice(node.position.start.offset ?? 0).match(/^\s*\d+[.)]/)) ? (
+              <li className="pl-1">{children}</li>
+            ) : (
+              <li className="relative pl-5 before:absolute before:top-[0.72em] before:left-1 before:size-1.5 before:rounded-full before:bg-muted-foreground/45">{children}</li>
+            ),
+          strong: ({ children }) => <strong className="font-semibold">{children}</strong>,
+          em: ({ children }) => <em className="italic">{children}</em>,
+          code: ({ children }) => <span className="rounded bg-secondary px-1 py-0.5 font-sans text-[0.88em]">{children}</span>,
+          blockquote: ({ children }) => <blockquote className="my-3 border-l-2 border-border pl-4 text-muted-foreground">{children}</blockquote>,
+          hr: () => <div className="my-4" />,
+          a: ({ href, children }) => {
+            const cite = href?.match(/^#cite-(\d+)$/);
+            if (cite) {
+              const n = Number(cite[1]);
+              const src = sources[n - 1];
+              return <Citation n={n} source={src} onHover={(on) => setActive(on ? n : null)} onOpen={() => src && onOpen(src)} />;
+            }
+            const claim = href?.match(/^#claim-(\d+)$/);
+            if (claim) {
+              const n = Number(claim[1]);
+              return <span className={cn("rounded-[4px] transition-[background-color] duration-200", active === n && "bg-primary/14")}>{children}</span>;
+            }
+            // Links in replies are shown, not followed: brands' links can be phishing.
+            return <span className="font-medium text-primary">{children}</span>;
+          },
+        }}
+      >
+        {md}
+      </ReactMarkdown>
+    </div>
+  );
+}
+
+/**
+ * Turn "...the claim [1]" into markdown links the renderer can style: the claim (back to the
+ * last ". " or ", " on the same line) and the citation marker. Claims with markdown syntax inside
+ * are left as they are so formatting never breaks.
+ */
+function withCitationLinks(text: string) {
+  return text
+    .split("\n")
+    .map((line) => {
+      let out = "";
+      let rest = line;
+      for (;;) {
+        const m = rest.match(/\[(\d+)\]/);
+        if (!m || m.index === undefined) return out + rest;
+        const before = rest.slice(0, m.index);
+        const n = m[1];
+        const cut = Math.max(before.lastIndexOf(". "), before.lastIndexOf(", "), before.lastIndexOf(": "));
+        const lead = cut >= 0 ? before.slice(0, cut + 2) : before.match(/^\s*(?:[-*]|\d+[.)])\s+/)?.[0] ?? "";
+        const claim = before.slice(lead.length).trimEnd();
+        const plain = claim && !/[*_`\[\]]/.test(claim);
+        out += plain ? `${lead}[${claim}](#claim-${n}) ` : before;
+        out += `[${n}](#cite-${n})`;
+        rest = rest.slice(m.index + m[0].length);
+      }
+    })
+    .join("\n");
+}
+
+/** Under each reply, like Claude: Copy (with sources) and when it was written. Shows on hover. */
+function MessageFooter({ text, sources, at }: { text: string; sources?: Source[]; at: string }) {
+  const [copied, setCopied] = useState(false);
+  const copy = async () => {
+    const list = sources?.length ? `\n\nSources:\n${sources.map((s, i) => `${i + 1}. ${s.title}${s.url ? ` (${s.url})` : ""}`).join("\n")}` : "";
+    try {
+      await navigator.clipboard.writeText(text + list);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1500);
+    } catch {
+      toast.error("Couldn't copy");
     }
-  }
-  return <p className="selectable font-serif text-[16px] leading-[1.65] whitespace-pre-wrap">{nodes}</p>;
+  };
+  return (
+    <div className="mt-2 -ml-1.5 flex h-7 items-center gap-1 opacity-0 transition-opacity duration-150 group-hover/msg:opacity-100 focus-within:opacity-100">
+      <Tooltip>
+        <TooltipTrigger asChild>
+          <button
+            type="button"
+            onClick={copy}
+            aria-label="Copy"
+            className="inline-flex size-7 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+          >
+            <Icon icon={copied ? Tick02Icon : Copy01Icon} className="size-[15px]" strokeWidth={copied ? 2 : 1.6} />
+          </button>
+        </TooltipTrigger>
+        <TooltipContent>{copied ? "Copied" : "Copy"}</TooltipContent>
+      </Tooltip>
+      <span className="text-[11px] text-muted-foreground/80">{new Date(at).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" })}</span>
+    </div>
+  );
 }
 
 function Citation({ n, source, onHover, onOpen }: { n: number; source?: Source; onHover: (on: boolean) => void; onOpen: () => void }) {
