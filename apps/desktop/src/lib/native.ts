@@ -74,3 +74,14 @@ export async function openExternal(url: string) {
     window.open(url, "_blank", "noopener");
   }
 }
+
+/** "Download as": saves to Downloads and returns the saved file's path. */
+export const exportMarkdown = (name: string, text: string) => invoke<string>("export_markdown", { name, text });
+export const exportDocx = (name: string, html: string) => invoke<string>("export_docx", { name, html });
+export const exportPdf = (name: string) => invoke<string>("export_pdf", { name });
+
+/** Shows a file in Finder. */
+export async function revealFile(path: string) {
+  const { revealItemInDir } = await import("@tauri-apps/plugin-opener");
+  await revealItemInDir(path);
+}

@@ -1,9 +1,40 @@
-import { Loading03Icon, Tick02Icon, ViewIcon, ViewOffSlashIcon } from "@hugeicons/core-free-icons";
+import { LinkSquare02Icon, Loading03Icon, Tick02Icon, ViewIcon, ViewOffSlashIcon } from "@hugeicons/core-free-icons";
 import { useState } from "react";
 import { Icon } from "@/components/icon";
 import { Button } from "@/components/ui/button";
 import { errorText, openExternal } from "@/lib/native";
 import { cn } from "@/lib/utils";
+
+/** The page where each service hands out keys, so "Get a key" lands on the right screen. */
+const KEY_PAGES: Record<string, string> = {
+  "console.anthropic.com": "https://console.anthropic.com/settings/keys",
+  "platform.openai.com": "https://platform.openai.com/api-keys",
+  "aistudio.google.com": "https://aistudio.google.com/app/apikey",
+  "openrouter.ai": "https://openrouter.ai/settings/keys",
+  "platform.deepseek.com": "https://platform.deepseek.com/api_keys",
+  "console.mistral.ai": "https://console.mistral.ai/api-keys",
+  "firecrawl.dev": "https://www.firecrawl.dev/app/api-keys",
+  "exa.ai": "https://dashboard.exa.ai/api-keys",
+  "tavily.com": "https://app.tavily.com",
+  "steel.dev": "https://app.steel.dev",
+};
+export const keyPage = (site: string) => KEY_PAGES[site] ?? `https://${site}`;
+
+/** "Get a key ↗": opens the service's key page in the person's own browser. Sits on the label's row. */
+export function GetKeyLink({ site, className }: { site?: string; className?: string }) {
+  if (!site) return null;
+  return (
+    <button
+      type="button"
+      title={site}
+      onClick={() => void openExternal(keyPage(site))}
+      className={cn("inline-flex items-center gap-1 text-[12px] font-medium text-primary transition-opacity hover:opacity-80", className)}
+    >
+      Get a key
+      <Icon icon={LinkSquare02Icon} className="size-3.5" />
+    </button>
+  );
+}
 
 /** A key input with a show/hide toggle. */
 export function SecretInput({
@@ -112,23 +143,20 @@ export function KeyField({
     <div className="grid gap-2">
       <div className="flex items-center gap-2">
         <SecretInput value={value} onChange={setValue} onEnter={save} autoFocus={autoFocus} placeholder={placeholder ?? `Paste your ${name} key`} />
-        <Button onClick={save} disabled={busy || !value.trim()} className="h-10 rounded-[10px] px-4">
-          {busy && <Icon icon={Loading03Icon} className="size-3.5 animate-spin" />}
-          {busy ? "Testing" : "Test and save"}
-        </Button>
+        {/* Empty field: the button gets you a key. Once something's pasted, it tests and saves it. */}
+        {site && !value.trim() && !busy ? (
+          <Button variant="secondary" onClick={() => void openExternal(keyPage(site))} className="h-10 rounded-[10px] px-4" title={site}>
+            Get a key
+            <Icon icon={LinkSquare02Icon} className="size-3.5" />
+          </Button>
+        ) : (
+          <Button onClick={save} disabled={busy || !value.trim()} className="h-10 rounded-[10px] px-4">
+            {busy && <Icon icon={Loading03Icon} className="size-3.5 animate-spin" />}
+            {busy ? "Testing" : "Test and save"}
+          </Button>
+        )}
       </div>
-      {error ? (
-        <p className="px-0.5 text-[13px] text-destructive">{error}</p>
-      ) : (
-        site && (
-          <p className="px-0.5 text-[12px] text-muted-foreground">
-            No key yet?{" "}
-            <button type="button" onClick={() => void openExternal(`https://${site}`)} className="font-medium text-primary hover:underline">
-              Get one at {site}
-            </button>
-          </p>
-        )
-      )}
+      {error && <p className="px-0.5 text-[13px] text-destructive">{error}</p>}
     </div>
   );
 }

@@ -19,9 +19,9 @@ export function ModePicker() {
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
-        <Button variant="ghost" size="sm" className="gap-1 text-muted-foreground">
+        <Button variant="ghost" size="sm" className="gap-1 whitespace-nowrap text-muted-foreground @max-md/composer:px-2">
           {modeMeta[mode].short}
-          <Icon icon={ArrowDown01Icon} className="size-3.5 opacity-70" />
+          <Icon icon={ArrowDown01Icon} className="size-3.5 opacity-70 @max-md/composer:hidden" />
         </Button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" className="w-72 p-1.5">
@@ -67,9 +67,9 @@ export function ModelPicker({ value, onChange }: { value?: string; onChange: (ch
   return (
     <DropdownMenu onOpenChange={(o) => !o && setQuery("")}>
       <DropdownMenuTrigger asChild>
-        <Button variant="ghost" size="sm" className="max-w-[240px] gap-1.5 text-muted-foreground">
-          <BrandLogo id={modelMaker(current.provider, current.model)} name={current.label} className="size-4 rounded-[4px]" />
-          <span className="truncate">{current.model}</span>
+        <Button variant="ghost" size="sm" className="max-w-[240px] min-w-0 shrink gap-1.5 text-muted-foreground @max-md/composer:max-w-[160px]">
+          <BrandLogo id={modelMaker(current.provider, current.model)} name={current.label} className="size-4 flex-none rounded-[4px]" />
+          <span className="truncate @max-sm/composer:hidden">{current.model}</span>
           <Icon icon={ArrowDown01Icon} className="size-3.5 flex-none opacity-70" />
         </Button>
       </DropdownMenuTrigger>
@@ -205,6 +205,37 @@ export function Composer({
     const spoken = await dictation.stop();
     await submit(joined(spoken));
   };
+  const startDictation = () => {
+    base.current = value.trim();
+    void dictation.start(dictationLocale(state?.settings.prefs?.language));
+  };
+  // Stop listening and leave the words in the box to edit.
+  const stopDictation = async () => {
+    const spoken = await dictation.stop();
+    setValue(joined(spoken));
+    requestAnimationFrame(() => {
+      resize();
+      ref.current?.focus();
+    });
+  };
+
+  // ⌘D toggles dictation; ⌘N asks the new message box for focus.
+  const keys = useRef({ toggle: () => {} });
+  keys.current.toggle = () => {
+    if (!isTauri || disabled) return;
+    if (dictation.state === "listening") void stopDictation();
+    else if (dictation.state === "idle") startDictation();
+  };
+  useEffect(() => {
+    const dictate = () => keys.current.toggle();
+    const focus = () => ref.current?.focus();
+    window.addEventListener("reco:dictate", dictate);
+    window.addEventListener("reco:focus-composer", focus);
+    return () => {
+      window.removeEventListener("reco:dictate", dictate);
+      window.removeEventListener("reco:focus-composer", focus);
+    };
+  }, []);
 
   return (
     <div className={cn("relative", className)}>
@@ -229,7 +260,7 @@ export function Composer({
       )}
     <div
       className={cn(
-        "relative rounded-card bg-card ring-1 ring-border transition-[box-shadow] duration-150",
+        "@container/composer relative rounded-card bg-card ring-1 ring-border transition-[box-shadow] duration-150",
         "focus-within:ring-[color-mix(in_oklch,var(--border),var(--foreground)_18%)]",
         drag && "ring-2 ring-primary",
       )}
@@ -301,20 +332,15 @@ export function Composer({
                   size="icon-sm"
                   className="rounded-lg"
                   aria-label="Stop dictation"
-                  onClick={async (e) => {
+                  onClick={(e) => {
                     e.stopPropagation();
-                    const spoken = await dictation.stop();
-                    setValue(joined(spoken));
-                    requestAnimationFrame(() => {
-                      resize();
-                      ref.current?.focus();
-                    });
+                    void stopDictation();
                   }}
                 >
                   <Icon icon={StopIcon} strokeWidth={2} />
                 </Button>
               </TooltipTrigger>
-              <TooltipContent>Stop and edit</TooltipContent>
+              <TooltipContent>Stop and edit · ⌘D</TooltipContent>
             </Tooltip>
             <Tooltip>
               <TooltipTrigger asChild>
@@ -327,7 +353,7 @@ export function Composer({
           </div>
         </div>
       ) : (
-      <div className="flex items-center gap-1 px-2.5 pb-2.5">
+      <div className="flex min-w-0 items-center gap-1 px-2.5 pb-2.5">
         <input ref={picker} type="file" multiple hidden accept=".pdf,image/*,.txt,.eml" onChange={(e) => e.target.files && setFiles((f) => [...f, ...Array.from(e.target.files!)])} />
         <Tooltip>
           <TooltipTrigger asChild>
@@ -338,7 +364,7 @@ export function Composer({
           <TooltipContent>Attach invoice, photos or PDFs</TooltipContent>
         </Tooltip>
         {onModel && <ModelPicker value={model} onChange={onModel} />}
-        <div className="ml-auto flex items-center gap-1">
+        <div className="ml-auto flex flex-none items-center gap-1">
           <ModePicker />
           {isTauri && (
             <Tooltip>
@@ -351,14 +377,13 @@ export function Composer({
                   disabled={disabled}
                   onClick={(e) => {
                     e.stopPropagation();
-                    base.current = value.trim();
-                    void dictation.start(dictationLocale(state?.settings.prefs?.language));
+                    startDictation();
                   }}
                 >
                   <Icon icon={Mic01Icon} />
                 </Button>
               </TooltipTrigger>
-              <TooltipContent>Dictate</TooltipContent>
+              <TooltipContent>Dictate · ⌘D</TooltipContent>
             </Tooltip>
           )}
           <Button size="icon-sm" className="rounded-lg" disabled={!value.trim() || disabled} onClick={() => void submit()} aria-label="Send">

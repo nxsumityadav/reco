@@ -30,22 +30,23 @@ export function GeneralSettings() {
               aria-checked={mode === m}
               onClick={() => setMode(m)}
               className={cn(
-                "lift flex flex-col items-start gap-3 rounded-2xl bg-card p-4 text-left ring-1",
+                "lift flex flex-col items-start gap-1.5 rounded-2xl bg-card p-4 text-left ring-1",
                 mode === m ? "ring-2 ring-primary" : "ring-border/60 hover:bg-accent/40",
               )}
             >
-              <span
-                className={cn(
-                  "mt-0.5 inline-flex size-4 flex-none items-center justify-center rounded-full border",
-                  mode === m ? "border-primary bg-primary text-primary-foreground" : "border-input",
-                )}
-              >
-                {mode === m && <Icon icon={Tick02Icon} className="size-2.5" strokeWidth={3} />}
+              {/* The check and the name share a row; what it means sits underneath. */}
+              <span className="flex items-center gap-2">
+                <span
+                  className={cn(
+                    "inline-flex size-4 flex-none items-center justify-center rounded-full border",
+                    mode === m ? "border-primary bg-primary text-primary-foreground" : "border-input",
+                  )}
+                >
+                  {mode === m && <Icon icon={Tick02Icon} className="size-2.5" strokeWidth={3} />}
+                </span>
+                <span className="text-[14px] font-medium">{modeMeta[m].label}</span>
               </span>
-              <span>
-                <span className="block text-[14px] font-medium">{modeMeta[m].label}</span>
-                <span className="mt-0.5 block text-[13px] leading-relaxed text-muted-foreground">{modeMeta[m].description}</span>
-              </span>
+              <span className="block text-[13px] leading-relaxed text-muted-foreground">{modeMeta[m].description}</span>
             </button>
           ))}
         </div>

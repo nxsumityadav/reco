@@ -462,3 +462,38 @@ html, body, #root { height: 100%; overflow: hidden; overscroll-behavior: none; }
 .reco-picker .react-colorful__hue { height: 12px; border-radius: 999px; }
 .reco-picker .react-colorful__pointer { width: 18px; height: 18px; border: 3px solid #fff; box-shadow: 0 1px 4px rgb(0 0 0 / 0.35); }
 .reco-picker .react-colorful__last-control { border-radius: 999px; }
+
+/* "Download as PDF": the app prints only the document mounted in #print-root, on white paper. */
+#print-root {
+  display: none;
+  --background: #fff;
+  --foreground: oklch(0.2 0.008 70);
+  --card: #fff;
+  --muted-foreground: oklch(0.48 0.01 70);
+  --secondary: oklch(0.955 0.005 85);
+  --muted: oklch(0.955 0.005 85);
+  --border: oklch(0.88 0.007 80);
+  --primary: oklch(0.47 0.2 274);
+  color: var(--foreground);
+  background: #fff;
+  color-scheme: light;
+}
+@media print {
+  html, body {
+    height: auto !important;
+    overflow: visible !important;
+    background: #fff !important;
+  }
+  #root {
+    display: none !important;
+  }
+  #print-root {
+    display: block !important;
+  }
+  #print-root table, #print-root pre, #print-root blockquote, #print-root img {
+    break-inside: avoid;
+  }
+  #print-root h1, #print-root h2, #print-root h3 {
+    break-after: avoid;
+  }
+}

@@ -21,7 +21,7 @@ import { RenameInput, useCaseActions } from "@/components/case-actions";
 import { Composer } from "@/components/composer";
 import { FileRow, FileViewer, fileIcon, when } from "@/components/file-preview";
 import { Icon } from "@/components/icon";
-import { BrandLogo, KindTile, Logo, StatusLabel } from "@/components/reco";
+import { BrandLogo, KindTile, Logo } from "@/components/reco";
 import { Segmented } from "@/components/segmented";
 import { ConnectCard } from "@/components/connect-card";
 import { PlanChip, PlanPanel } from "@/components/plan-card";
@@ -34,7 +34,6 @@ import { HoverCard, HoverCardContent, HoverCardTrigger } from "@/components/ui/h
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { errorText, openExternal } from "@/lib/native";
 import { useCase, useRunner, type CaseRow, type FileMeta, type Row, type Source } from "@/lib/runner";
-import { useMedia } from "@/lib/use-media";
 import { cn } from "@/lib/utils";
 
 const STAGES = ["Brand support", "Grievance officer", "Public post", "Consumer helpline", "e-Daakhil"];
@@ -44,7 +43,18 @@ export function CaseRoute() {
   const { id } = useParams();
   const { api, caseVersion, streams } = useRunner();
   const { data, missing } = useCase(id);
-  const wide = useMedia("(min-width: 1100px)");
+  // Breakpoints follow the space the case actually has (window minus sidebar), not the window:
+  // the conversation keeps at least 520px; below that, panels slide over it instead.
+  const root = useRef<HTMLDivElement>(null);
+  const [rootW, setRootW] = useState(() => window.innerWidth - 256);
+  useEffect(() => {
+    const el = root.current;
+    if (!el) return;
+    const ro = new ResizeObserver(([e]) => setRootW(e.contentRect.width));
+    ro.observe(el);
+    return () => ro.disconnect();
+  });
+  const wide = rootW >= 860;
   const [railOpen, setRailOpen] = useState<boolean | null>(null);
   const [tab, setTab] = useState<RailTab>("details");
   const [preview, setPreview] = useState<string | null>(null);
@@ -58,10 +68,11 @@ export function CaseRoute() {
       return 520;
     }
   });
-  const clampViewer = (w: number) => Math.round(Math.max(340, Math.min(w, window.innerWidth - 460)));
+  const clampViewer = (w: number) => Math.round(Math.max(340, Math.min(w, rootW - 520)));
   const startResize = (e: React.PointerEvent) => {
     e.preventDefault();
-    const move = (ev: PointerEvent) => setViewerW(clampViewer(window.innerWidth - ev.clientX));
+    const right = root.current?.getBoundingClientRect().right ?? window.innerWidth;
+    const move = (ev: PointerEvent) => setViewerW(clampViewer(right - ev.clientX));
     const up = () => {
       window.removeEventListener("pointermove", move);
       window.removeEventListener("pointerup", up);
@@ -191,7 +202,7 @@ export function CaseRoute() {
   const streaming = (streams[c.id] ?? "").split(/\n\s*\**sources?\**:?\s*\n/i)[0].trim();
 
   return (
-    <div className="relative flex min-h-0 flex-1">
+    <div ref={root} className="relative flex min-h-0 flex-1">
       <section
         className="relative flex min-w-0 flex-1 flex-col"
         onDragEnter={(e) => e.dataTransfer.types.includes("Files") && setDropping(true)}
@@ -222,9 +233,6 @@ export function CaseRoute() {
             <CaseMenu c={c} actions={actions} />
           )}
           <div className="ml-auto flex items-center gap-0.5">
-            <span className="mr-2 hidden sm:inline">
-              <StatusLabel status={c.paused ? "waiting" : c.status} brand={c.paused ? undefined : c.brand} />
-            </span>
             <Button variant="ghost" size="icon-sm" className={cn("text-muted-foreground", open && "bg-muted text-foreground")} onClick={() => show(open ? tab : "details")} aria-label="Case details and files">
               <Icon icon={SidebarRightIcon} />
             </Button>

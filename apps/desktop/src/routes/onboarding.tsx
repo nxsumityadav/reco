@@ -117,7 +117,7 @@ const slots: { key: SlotKey; title: string; sub: string; options: Choice[]; opti
 
 export function OnboardingRoute() {
   const navigate = useNavigate();
-  const { mode, setMode } = useStore();
+  const { mode, setMode, setPaused } = useStore();
   const [step, setStep] = useState<Step>("welcome");
   const [runOn, setRunOn] = useState<"local" | "cloud">("local");
   const [picked, setPicked] = useState<Record<string, string>>(() => Object.fromEntries(slots.map((s) => [s.key, s.options[0].id])));
@@ -152,6 +152,7 @@ export function OnboardingRoute() {
         mode,
       });
       await refresh();
+      setPaused(false); // signing back in resumes the agents
       if (r.memory.length) toast("Reco saved what it learned about you", { description: "You can edit it any time in Memory." });
     } catch (e) {
       // Don't pretend setup finished if Reco couldn't save it.

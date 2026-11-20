@@ -12,9 +12,11 @@ import {
   SidebarLeftIcon,
   UnfoldMoreIcon,
   UserCircleIcon,
+  KeyboardIcon,
+  Logout01Icon,
   MoreHorizontalIcon,
 } from "@hugeicons/core-free-icons";
-import { useEffect, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { NavLink, Outlet, useLocation, useNavigate } from "react-router";
 import { toast } from "sonner";
 import { Icon, type IconData } from "@/components/icon";
@@ -30,6 +32,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { RenameInput, useCaseActions } from "@/components/case-actions";
 import { ConfirmDialog } from "@/components/confirm-dialog";
+import { openShortcuts, ShortcutsDialog, useAppShortcuts } from "@/lib/shortcuts";
 import { KeychainBanner } from "@/components/keychain-banner";
 import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuSeparator, ContextMenuTrigger } from "@/components/ui/context-menu";
 import { useRunner, type CaseRow } from "@/lib/runner";
@@ -86,6 +89,8 @@ export function AppLayout() {
   useEffect(() => {
     if (narrow) setOpen(false);
   }, [location.pathname, narrow]);
+  const toggleSidebar = useCallback(() => setOpen((o) => !o), []);
+  useAppShortcuts({ toggleSidebar });
 
   return (
     <div className="flex h-svh overflow-hidden" style={{ ["--closed-pad" as string]: isTauri && !full ? "124px" : "56px" }}>
@@ -127,6 +132,7 @@ export function AppLayout() {
           <Outlet />
         </div>
       </main>
+      <ShortcutsDialog />
     </div>
   );
 }
@@ -190,12 +196,14 @@ function Sidebar({ onClose, windowButtons }: { onClose: () => void; windowButton
 
 function ProfileMenu({ compact }: { compact?: boolean }) {
   const { paused, setPaused } = useStore();
-  const { state } = useRunner();
+  const { state, api, refresh } = useRunner();
   const name = state?.settings.profile.name || "You";
   const initials = name.split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0]!.toUpperCase()).join("") || "Y";
   const updater = useUpdater();
   const navigate = useNavigate();
+  const [signingOut, setSigningOut] = useState(false);
   return (
+    <>
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
         <button
@@ -258,9 +266,32 @@ function ProfileMenu({ compact }: { compact?: boolean }) {
           <Icon icon={Refresh01Icon} />
           Check for updates
         </DropdownMenuItem>
-
+        <DropdownMenuItem onSelect={openShortcuts}>
+          <Icon icon={KeyboardIcon} />
+          Keyboard shortcuts
+          <span className="ml-auto text-[11px] text-muted-foreground">⌘/</span>
+        </DropdownMenuItem>
+        <DropdownMenuSeparator />
+        <DropdownMenuItem onSelect={() => setSigningOut(true)}>
+          <Icon icon={Logout01Icon} />
+          Sign out
+        </DropdownMenuItem>
       </DropdownMenuContent>
     </DropdownMenu>
+    <ConfirmDialog
+      open={signingOut}
+      title="Sign out of Reco?"
+      body="Your agents pause and Reco goes back to the welcome screen. Your cases, files and keys stay on this Mac, ready when you sign back in."
+      confirm="Sign out"
+      onConfirm={async () => {
+        setPaused(true);
+        await api?.patchSettings({ onboarded: false });
+        await refresh();
+        navigate("/welcome", { replace: true });
+      }}
+      onClose={() => setSigningOut(false)}
+    />
+    </>
   );
 }
 

@@ -7,7 +7,7 @@ import { Segmented } from "@/components/segmented";
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
-import { SecretInput } from "@/components/key-field";
+import { GetKeyLink, SecretInput } from "@/components/key-field";
 import { FileStorageTab } from "@/components/file-storage";
 import { appConnectors, browserProviders, searchProviders, type KeyedService } from "@/data/connectors";
 import { errorText, isTauri, native, openExternal } from "@/lib/native";
@@ -283,8 +283,12 @@ export function KeyDialog({
               <BrandLogo id={service.id} name={service.name} className="size-10 rounded-xl" />
               <div className="leading-tight">
                 <DialogTitle className="text-[16px] font-medium">{service.name}</DialogTitle>
-                <DialogDescription className="mt-0.5 text-[13px]">{last4 ? `Saved ••••${last4}` : `Get a key at ${service.site}`}</DialogDescription>
+                <DialogDescription className="mt-0.5 text-[13px]">{last4 ? `Saved ••••${last4}` : "Not connected yet"}</DialogDescription>
               </div>
+            </div>
+            <div className="-mb-2 flex items-center justify-between">
+              <span className="text-[13px] font-medium">API key</span>
+              <GetKeyLink site={service.site} />
             </div>
             <SecretInput autoFocus value={value} onChange={setValue} placeholder={last4 ? "Paste a new key to replace it" : "Paste key"} />
             {!isTauri && <p className="text-[12px] text-muted-foreground">Keys can only be tested and saved in the Mac app.</p>}

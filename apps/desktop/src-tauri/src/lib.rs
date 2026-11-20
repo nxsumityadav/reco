@@ -10,6 +10,7 @@
 
 #[cfg(target_os = "macos")]
 mod dictation;
+mod export;
 #[cfg(target_os = "macos")]
 mod location;
 
@@ -1083,7 +1084,11 @@ pub fn run() {
             opencode_models,
             save_service_key,
             service_key_status,
-            delete_service_key
+            delete_service_key,
+            export::export_markdown,
+            export::export_docx,
+            #[cfg(target_os = "macos")]
+            export::export_pdf
         ])
         .run(tauri::generate_context!())
         .expect("error while building tauri application");

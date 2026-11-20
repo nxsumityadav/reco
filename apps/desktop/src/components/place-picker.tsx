@@ -8,8 +8,8 @@ import { errorText, native } from "@/lib/native";
 import { loadPlaces, nearestCity, type IndiaPlaces } from "@/lib/places";
 
 /**
- * State, then city. Search either one: typing a city with no state picked searches all of India
- * and fills the state too. "Use my location" asks macOS once and matches the nearest city here.
+ * State, then city: the city opens once a state is picked. "Use my location" asks macOS once and
+ * fills both from the nearest city.
  */
 export function PlacePicker({
   state,
@@ -52,19 +52,8 @@ export function PlacePicker({
   return (
     <div className="grid gap-4 sm:col-span-2 sm:grid-cols-2">
       <div className="grid gap-1.5">
-        <Label htmlFor="pp-state" className="text-[13px]">State</Label>
-        <Combobox
-          id="pp-state"
-          value={state}
-          options={states}
-          placeholder={data ? "Search states" : "Loading…"}
-          disabled={!data}
-          onChange={(v) => onChange({ state: v, city: v === state ? city : "" })}
-        />
-      </div>
-      <div className="grid gap-1.5">
         <div className="flex items-center justify-between">
-          <Label htmlFor="pp-city" className="text-[13px]">City</Label>
+          <Label htmlFor="pp-state" className="text-[13px]">State</Label>
           <button
             type="button"
             onClick={locate}
@@ -76,12 +65,23 @@ export function PlacePicker({
           </button>
         </div>
         <Combobox
+          id="pp-state"
+          value={state}
+          options={states}
+          placeholder={data ? "Search states" : "Loading…"}
+          disabled={!data}
+          onChange={(v) => onChange({ state: v, city: v === state ? city : "" })}
+        />
+      </div>
+      <div className="grid gap-1.5">
+        <Label htmlFor="pp-city" className="text-[13px]">City</Label>
+        <Combobox
           id="pp-city"
           value={city}
           options={cities}
           allowCustom
-          placeholder={state ? `Search cities in ${state}` : "Search any city"}
-          disabled={!data}
+          placeholder={state ? `Search cities in ${state}` : "Pick a state first"}
+          disabled={!data || !state}
           onChange={(v, o) => onChange({ state: o?.hint ?? state, city: v })}
         />
       </div>
