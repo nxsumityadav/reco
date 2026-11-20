@@ -40,6 +40,15 @@ export interface Source {
   url?: string;
 }
 
+export interface HelperRow {
+  task: string;
+  status: "running" | "done" | "failed";
+  /** Tool calls it made so far. */
+  tools: number;
+  secs?: number;
+  finding?: string;
+}
+
 export interface ToolStepRow {
   kind: string;
   label: string;
@@ -49,9 +58,11 @@ export interface ToolStepRow {
 }
 
 export type ThreadRow = { id: string; at: string } & (
-  | { type: "user"; text: string; fileIds?: string[] }
+  | { type: "user"; text: string; fileIds?: string[]; /** Sent while Reco was working: queued until it reads it. */ delivery?: "queued" | "seen" }
   | { type: "agent"; text: string; sources?: Source[] }
   | { type: "tools"; title: string; steps: ToolStepRow[] }
+  /** Helpers Reco ran in parallel, each on its own question. */
+  | { type: "agents"; helpers: HelperRow[] }
   | {
       type: "question";
       question: string;
@@ -120,6 +131,8 @@ export interface Settings {
   onboarded: boolean;
   /** "cloud": Reco's own connector keys (needs a Reco account); "own": the user's keys. */
   keysMode?: "cloud" | "own";
+  /** Reco's own models (Sarvam, a daily ₹ allowance) or the user's own keys. */
+  modelsMode?: "cloud" | "own";
 }
 
 const DEFAULT_SETTINGS: Settings = {
@@ -265,6 +278,52 @@ export class Store {
     writeFileSync(abs, content);
     appendFileSync(this.p("memory-log.jsonl"), JSON.stringify({ at: new Date().toISOString(), path, by, size: content.length }) + "\n");
   }
+  /** AI use per day: tokens and what they cost on Reco's own key (₹). */
+  /** One model call: tokens and ₹, for the day and for the model. */
+  recordUsage(u: { input: number; cached: number; output: number; inr: number; model?: string }) {
+    this.bumpUsage((d) => {
+      const add = (t: UsageTotals) => ({
+        input: t.input + u.input,
+        cached: t.cached + u.cached,
+        output: t.output + u.output,
+        inr: Math.round((t.inr + u.inr) * 10000) / 10000,
+        calls: t.calls + 1,
+      });
+      Object.assign(d, add(d));
+      const m = u.model || "unknown";
+      d.models = { ...d.models, [m]: add(d.models?.[m] ?? emptyTotals()) };
+    });
+  }
+  /** One tool call. */
+  recordTool(name: string) {
+    this.bumpUsage((d) => void (d.tools = { ...d.tools, [name]: (d.tools?.[name] ?? 0) + 1 }));
+  }
+  /** Characters the user wrote and Reco wrote back. */
+  recordChars(who: "user" | "reco", n: number) {
+    this.bumpUsage((d) => void (d.chars = { user: (d.chars?.user ?? 0) + (who === "user" ? n : 0), reco: (d.chars?.reco ?? 0) + (who === "reco" ? n : 0) }));
+  }
+  private bumpUsage(f: (d: UsageDay) => void) {
+    const day = new Date().toISOString().slice(0, 10);
+    const all = this.read<Record<string, UsageDay>>("usage.json", {});
+    const d = all[day] ?? emptyTotals();
+    f(d);
+    all[day] = d;
+    this.write("usage.json", all);
+  }
+  usageToday(): UsageDay {
+    const day = new Date().toISOString().slice(0, 10);
+    return this.read<Record<string, UsageDay>>("usage.json", {})[day] ?? emptyTotals();
+  }
+  /** The last `days` days, oldest first, with empty days filled in. */
+  usageHistory(days = 30, to = new Date().toISOString().slice(0, 10)): ({ day: string } & UsageDay)[] {
+    const all = this.read<Record<string, UsageDay>>("usage.json", {});
+    const end = Date.parse(`${to}T00:00:00Z`);
+    return Array.from({ length: days }, (_, i) => {
+      const day = new Date(end - (days - 1 - i) * 86_400_000).toISOString().slice(0, 10);
+      return { day, ...(all[day] ?? emptyTotals()) };
+    });
+  }
+
   /** Delete every memory file and start a fresh index. */
   wipeMemory() {
     rmSync(this.p("memory"), { recursive: true, force: true });
@@ -312,3 +371,17 @@ export class Store {
     }
   }
 }
+
+export interface UsageTotals {
+  input: number;
+  cached: number;
+  output: number;
+  inr: number;
+  calls: number;
+}
+export interface UsageDay extends UsageTotals {
+  models?: Record<string, UsageTotals>;
+  tools?: Record<string, number>;
+  chars?: { user: number; reco: number };
+}
+const emptyTotals = (): UsageTotals => ({ input: 0, cached: 0, output: 0, inr: 0, calls: 0 });

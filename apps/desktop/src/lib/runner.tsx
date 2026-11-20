@@ -43,9 +43,10 @@ export interface ToolStep {
 export type Channel = "email" | "x" | "linkedin" | "reddit" | "browser" | "other";
 
 export type Row = { id: string; at: string } & (
-  | { type: "user"; text: string; fileIds?: string[] }
+  | { type: "user"; text: string; fileIds?: string[]; delivery?: "queued" | "seen" }
   | { type: "agent"; text: string; sources?: Source[] }
   | { type: "tools"; title: string; steps: ToolStep[] }
+  | { type: "agents"; helpers: { task: string; status: "running" | "done" | "failed"; tools: number; secs?: number; finding?: string }[] }
   | { type: "question"; question: string; why?: string; options: string[]; acceptFiles?: boolean; answer?: string; status: "pending" | "answered" | "skipped" }
   | { type: "approval"; tool: string; channel: Channel; title: string; args: Record<string, unknown>; reason: string; status: "pending" | "approved" | "declined" }
   | { type: "artifact"; fileId: string; name: string; caption?: string }
@@ -82,6 +83,7 @@ export interface Settings {
   prefs: Prefs;
   onboarded: boolean;
   keysMode?: "cloud" | "own";
+  modelsMode?: "cloud" | "own";
 }
 
 export interface Prefs {
@@ -97,6 +99,22 @@ export interface RunnerStatus {
   vault: string[];
   browser: "local" | null;
   search: string;
+  /** Today's AI use: tokens, and ₹ at Sarvam's prices (0 for other providers). */
+  usage?: { input: number; cached: number; output: number; inr: number; calls: number };
+}
+
+export interface UsageTotals {
+  input: number;
+  cached: number;
+  output: number;
+  inr: number;
+  calls: number;
+}
+export interface UsageDay extends UsageTotals {
+  day: string;
+  models?: Record<string, UsageTotals>;
+  tools?: Record<string, number>;
+  chars?: { user: number; reco: number };
 }
 
 export interface AppState {
@@ -168,6 +186,7 @@ export class Api {
     this.req(`/cases/${id}/rows/${row}/connected`, { method: "POST", body: JSON.stringify({ connected }) });
   plan = (id: string, row: string, approved: boolean, plan?: string, note?: string) =>
     this.req(`/cases/${id}/rows/${row}/plan`, { method: "POST", body: JSON.stringify({ approved, plan, note }) });
+  sendNow = (id: string) => this.req(`/cases/${id}/send-now`, { method: "POST" });
   handBack = (id: string, row: string) => this.req(`/cases/${id}/rows/${row}/handback`, { method: "POST" });
   upload = (files: File[], caseId?: string) => {
     const form = new FormData();
@@ -184,6 +203,8 @@ export class Api {
   wipeMemory = () => this.req("/memory/wipe", { method: "POST" });
   regenerateMemory = () => this.req("/memory/regenerate", { method: "POST" });
   wipeData = () => this.req("/data/wipe", { method: "POST" });
+  usage = (range: number | { from: string; to: string } = 30) =>
+    this.req<{ days: UsageDay[] }>(typeof range === "number" ? `/usage?days=${range}` : `/usage?from=${range.from}&to=${range.to}`);
   deleteAll = () => this.req("/all", { method: "DELETE" });
   /** Finish onboarding: saves the answers and writes them to memory. Returns the memory files written. */
   onboard = (body: { profile: Settings["profile"]; prefs: Prefs; mode: Settings["mode"] }) =>
@@ -205,6 +226,8 @@ interface Ctx {
   refresh: () => Promise<void>;
   /** Bumps when a case changes; case screens refetch on it. */
   caseVersion: Record<string, number>;
+  /** Reply text streaming in, per case. Empty when nothing is streaming. */
+  streams: Record<string, string>;
   /** Restart the runner so it picks up new keys. */
   reload: () => Promise<void>;
 }
@@ -217,6 +240,7 @@ export function RunnerProvider({ children }: { children: ReactNode }) {
   const [connecting, setConnecting] = useState(true);
   const [state, setState] = useState<AppState | null>(null);
   const [caseVersion, setCaseVersion] = useState<Record<string, number>>({});
+  const [streams, setStreams] = useState<Record<string, string>>({});
   const [keychain, setKeychain] = useState<Ctx["keychain"]>({ status: isTauri ? "loading" : "ready" });
   const es = useRef<EventSource | null>(null);
   const last = useRef<AppState | null>(null);
@@ -244,7 +268,12 @@ export function RunnerProvider({ children }: { children: ReactNode }) {
     const src = new EventSource(`${c.url}/events?token=${c.token}`);
     src.onmessage = (m) => {
       try {
-        const e = JSON.parse(m.data) as { type: string; caseId?: string };
+        const e = JSON.parse(m.data) as { type: string; caseId?: string; text?: string };
+        // Reply text as it's written: only the streaming bubble updates, nothing refetches.
+        if (e.type === "stream" && e.caseId) {
+          setStreams((s) => ({ ...s, [e.caseId!]: e.text ?? "" }));
+          return;
+        }
         if (e.type === "case" && e.caseId) setCaseVersion((v) => ({ ...v, [e.caseId!]: (v[e.caseId!] ?? 0) + 1 }));
         void a.state().then(show).catch(() => {});
       } catch {
@@ -293,6 +322,7 @@ export function RunnerProvider({ children }: { children: ReactNode }) {
       state,
       keychain,
       caseVersion,
+      streams,
       refresh: async () => {
         if (api) show(await api.state());
       },
@@ -311,7 +341,7 @@ export function RunnerProvider({ children }: { children: ReactNode }) {
         }
       },
     }),
-    [api, error, connecting, state, keychain, caseVersion, attach, show],
+    [api, error, connecting, state, keychain, caseVersion, streams, attach, show],
   );
 
   return <RunnerCtx.Provider value={value}>{children}</RunnerCtx.Provider>;

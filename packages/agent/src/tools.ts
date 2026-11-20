@@ -1,8 +1,10 @@
+import { existsSync } from "node:fs";
 import { readFile, readdir } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import type { StructuredToolInterface } from "@langchain/core/tools";
 import { tool } from "@langchain/core/tools";
 import { z } from "zod";
+import { canVerify, FORUM_SITES, LEGAL_SOURCES, legalSourceOf } from "./legal";
 import { BRAND_FIELDS, checkContact, findBrand, NATIONAL_CHANNELS } from "./brands";
 import type { Effect } from "./policy";
 import { untrusted } from "./prompt";
@@ -18,7 +20,10 @@ export interface GuardedTool {
   untrustedOutput?: string;
 }
 
-const SKILLS_DIR = fileURLToPath(new URL("../skills/", import.meta.url));
+/** Playbooks: next to the source in development, next to runner.mjs inside the app bundle. */
+const SKILLS_DIR = [new URL("../skills/", import.meta.url), new URL("./skills/", import.meta.url)]
+  .map((u) => fileURLToPath(u))
+  .find((d) => existsSync(d)) ?? fileURLToPath(new URL("../skills/", import.meta.url));
 
 export interface RunScope {
   userId: string;
@@ -35,11 +40,16 @@ export function builtInTools(s: RunScope): GuardedTool[] {
     {
       effect: "read",
       tool: tool(
-        async () => {
-          const files = await services.memory.list(userId);
-          return files.map((f) => `## ${f.path}\n${f.content}`).join("\n\n") || "No memory yet.";
+        async ({ paths }) => {
+          const all = await services.memory.list(userId);
+          const files = paths?.length ? all.filter((f) => paths.includes(f.path)) : all;
+          return files.map((f) => `## ${f.path}\n${f.content}`).join("\n\n") || (paths?.length ? `No memory files named ${paths.join(", ")}.` : "No memory yet.");
         },
-        { name: "memory_view", description: "Read all of the user's memory files.", schema: z.object({}) },
+        {
+          name: "memory_view",
+          description: "Read the user's memory files: the ones named in paths, or all of them. The prompt already has the index and the files that matter to this case.",
+          schema: z.object({ paths: z.array(z.string()).max(20).optional() }),
+        },
       ),
     },
     {
@@ -117,7 +127,7 @@ export function builtInTools(s: RunScope): GuardedTool[] {
         },
         {
           name: "load_skill",
-          description: "Load a playbook: india-escalation, grievance-letter, public-post.",
+          description: "Load a playbook: india-escalation, grievance-letter, public-post, legal-research.",
           schema: z.object({ name: z.string() }),
         },
       ),
@@ -213,6 +223,86 @@ export function builtInTools(s: RunScope): GuardedTool[] {
           name: "web_search",
           description: "Search the web for brand policies, grievance officer contacts, consumer rules.",
           schema: z.object({ query: z.string().max(300) }),
+        },
+      ),
+    });
+
+    tools.push({
+      effect: "read",
+      untrustedOutput: "case law search",
+      tool: tool(
+        async ({ query, court }) => {
+          const found = await Promise.all(
+            court === "web"
+              ? [search.query(`${query} judgment India court`).catch(() => [])]
+              : (FORUM_SITES[court ?? "any"] ?? FORUM_SITES.any).map((d) => search.query(`${query} site:${d}`).catch(() => [])),
+          );
+          const seen = new Set<string>();
+          const rows = found
+            .flat()
+            .filter((r) => !seen.has(r.url) && seen.add(r.url))
+            .slice(0, 12)
+            .map((r) => {
+              const src = legalSourceOf(r.url);
+              const label = { official: "official copy", fulltext: "full text", reporter: "news, find the judgment itself", other: "unknown site, find the judgment itself" }[src.kind];
+              return `- ${r.title} (${r.url}) [${src.name}: ${label}]\n  ${r.snippet}`;
+            });
+          if (!rows.length) return "No judgments found. Try the parties' names, the statute section, or a narrower phrase.";
+          return `${rows.join("\n")}\n\nBefore citing any of these, open the judgment on an official source and confirm it with legal_verify.`;
+        },
+        {
+          name: "case_law_search",
+          description:
+            "Find Indian judgments, orders and statutes relevant to the case: Supreme Court, all High Courts, consumer commissions (NCDRC, state, district), tribunals (NCLT, NCLAT, TDSAT, NGT and others), on the courts' own sites, Indian Kanoon, AdvocateKhoj, CaseMine and LiveLaw, or the open web. Results are leads; verify each with legal_verify before relying on it.",
+          schema: z.object({
+            query: z.string().max(300).describe("Legal issue in plain words, e.g. 'refund defective television deficiency in service e-commerce'"),
+            court: z.enum(["any", "supreme_court", "high_court", "consumer_commission", "tribunal", "statute", "databases", "web"]).optional(),
+          }),
+        },
+      ),
+    });
+  }
+
+  if (services.reader) {
+    const reader = services.reader;
+    tools.push({
+      effect: "read",
+      untrustedOutput: "court record",
+      tool: tool(
+        async ({ url, case_name, citation }) => {
+          if (!canVerify(url)) {
+            const ok = LEGAL_SOURCES.filter((s) => s.kind !== "reporter").map((s) => s.domain).join(", ");
+            return `Not verified: ${legalSourceOf(url).name} reports on judgments but isn't the judgment itself. Find the same judgment on the court's own site or a full-text source (${ok}, or the court's .gov.in/.nic.in site) and verify that URL.`;
+          }
+          let page: { title: string; text: string };
+          try {
+            page = await reader.read(url);
+          } catch (e) {
+            return `Couldn't read ${url}: ${e instanceof Error ? e.message : String(e)}. Try the PDF link or another official copy.`;
+          }
+          const hay = page.text.toLowerCase().replace(/\s+/g, " ");
+          const parties = case_name
+            .split(/\s+(?:v(?:s|\.)?|versus)\.?\s+/i)
+            .map((p) => p.toLowerCase().replace(/[^a-z0-9 ]/g, " ").split(/\s+/).filter((w) => w.length > 3 && !["limited", "private", "others", "another", "india"].includes(w)))
+            .filter((ws) => ws.length);
+          const partyOk = parties.length > 0 && parties.every((ws) => ws.some((w) => hay.includes(w)));
+          const citeOk = citation ? hay.includes(citation.toLowerCase().replace(/\s+/g, " ")) : undefined;
+          const first = parties.flat().map((w) => hay.indexOf(w)).filter((i) => i >= 0).sort((a, b) => a - b)[0] ?? 0;
+          const excerpt = page.text.replace(/\s+/g, " ").slice(Math.max(0, first - 400), first + 5600);
+          const verdict = partyOk
+            ? `VERIFIED on ${legalSourceOf(url).name} (${legalSourceOf(url).kind === "official" ? "official copy" : "full text; an official copy is better if you can find one"}): the parties match${citeOk === false ? ", but the citation you gave wasn't found in the text; cite the judgment by its parties, court and date instead" : ""}.`
+            : "NOT VERIFIED: the parties' names weren't found on this page. Don't cite it until you find the matching judgment.";
+          return `${verdict}\nTitle: ${page.title}\nURL: ${url}\n\n${excerpt}`;
+        },
+        {
+          name: "legal_verify",
+          description:
+            "Open a judgment, order or statute on an official court or government site and check it is the case you mean. Returns VERIFIED or NOT VERIFIED and the text to quote from. Only cite verified judgments.",
+          schema: z.object({
+            url: z.string().url(),
+            case_name: z.string().max(200).describe("Parties as 'A v. B'"),
+            citation: z.string().max(80).optional().describe("Neutral or reporter citation, if known"),
+          }),
         },
       ),
     });

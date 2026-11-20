@@ -2,7 +2,6 @@ import {
   ArrowDown01Icon,
   Copy01Icon,
   Delete02Icon,
-  File01Icon,
   PauseIcon,
   PencilEdit02Icon,
   PlayIcon,
@@ -25,7 +24,7 @@ import { ConnectCard } from "@/components/connect-card";
 import { PlanChip, PlanPanel } from "@/components/plan-card";
 import { SparkSpinner, shimmerText } from "@/components/spark-spinner";
 import { StackCarousel } from "@/components/stack-carousel";
-import { ArtifactCard, BrowserCard, BrowserDocked, BrowserFull, HandoffCard, QuestionCard, ToolsBlock } from "@/components/thread-blocks";
+import { AgentsBlock, ArtifactCard, BrowserCard, BrowserDocked, BrowserFull, HandoffCard, QuestionCard, ToolsBlock } from "@/components/thread-blocks";
 import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { HoverCard, HoverCardContent, HoverCardTrigger } from "@/components/ui/hover-card";
@@ -40,7 +39,7 @@ type RailTab = "details" | "files" | "browser";
 
 export function CaseRoute() {
   const { id } = useParams();
-  const { api, caseVersion } = useRunner();
+  const { api, caseVersion, streams } = useRunner();
   const { data, missing } = useCase(id);
   const wide = useMedia("(min-width: 1100px)");
   const [railOpen, setRailOpen] = useState<boolean | null>(null);
@@ -117,6 +116,27 @@ export function CaseRoute() {
     }
   }, [pendingPlan]);
 
+  // Replies that arrive whole (no streaming) reveal block by block; ones that streamed don't
+  // animate again. Rows already there when the case opened never animate.
+  const known = useRef<Set<string> | null>(null);
+  const streamedCase = useRef(false);
+  if (streams[id ?? ""]) streamedCase.current = true;
+  const fresh = useRef(new Set<string>());
+  useEffect(() => {
+    known.current = null;
+    fresh.current = new Set();
+    streamedCase.current = false;
+  }, [id]);
+  if (data && !known.current) known.current = new Set(data.thread.map((r) => r.id));
+  if (data && known.current) {
+    for (const r of data.thread) {
+      if (known.current.has(r.id)) continue;
+      known.current.add(r.id);
+      if (r.type === "agent" && !streamedCase.current) fresh.current.add(r.id);
+      if (r.type === "agent") streamedCase.current = false;
+    }
+  }
+
   // Open a case at its latest message; follow new messages while you're near the bottom.
   const scroller = useRef<HTMLDivElement>(null);
   const landed = useRef<string | null>(null);
@@ -159,6 +179,7 @@ export function CaseRoute() {
   const pending = data.thread.filter((r) => (r.type === "approval" || r.type === "question" || r.type === "handoff" || r.type === "plan" || r.type === "connect") && r.status === "pending");
   const lastTools = data.thread.findLast((r) => r.type === "tools") as Extract<Row, { type: "tools" }> | undefined;
   const showWorking = c.running && !lastTools?.steps.some((s) => s.running);
+  const streaming = (streams[c.id] ?? "").split(/\n\s*\**sources?\**:?\s*\n/i)[0].trim();
 
   return (
     <div className="relative flex min-h-0 flex-1">
@@ -195,11 +216,7 @@ export function CaseRoute() {
             <span className="mr-2 hidden sm:inline">
               <StatusLabel status={c.paused ? "waiting" : c.status} brand={c.paused ? undefined : c.brand} />
             </span>
-            <Button variant="ghost" size="sm" className={cn("text-muted-foreground", open && tab === "files" && "bg-muted text-foreground")} onClick={() => show("files")}>
-              <Icon icon={File01Icon} className="size-3.5" />
-              {data.files.length}
-            </Button>
-            <Button variant="ghost" size="icon-sm" className={cn("text-muted-foreground", open && tab !== "files" && "bg-muted text-foreground")} onClick={() => show("details")} aria-label="Case details">
+            <Button variant="ghost" size="icon-sm" className={cn("text-muted-foreground", open && "bg-muted text-foreground")} onClick={() => show(open ? tab : "details")} aria-label="Case details and files">
               <Icon icon={SidebarRightIcon} />
             </Button>
           </div>
@@ -232,11 +249,13 @@ export function CaseRoute() {
                     onPreview={setPreview}
                     onSource={openSource}
                     onBrowser={() => setBrowserFull(true)}
+                    reveal={fresh.current.has(item.id)}
                   />
                 </div>
               ),
             )}
-            {showWorking && (
+            {streaming && <StreamBubble text={streaming} />}
+            {showWorking && !streaming && (
               <div className="arrive flex items-center gap-3 pl-0.5 text-[13px]">
                 <Logo className="size-6 animate-pulse" />
                 <span className="bg-gradient-to-r from-muted-foreground via-foreground to-muted-foreground bg-[length:200%_100%] bg-clip-text text-transparent [animation:reco-shimmer_2s_linear_infinite]">
@@ -390,7 +409,9 @@ function ThreadItem({
   onPreview,
   onSource,
   onBrowser,
+  reveal,
 }: {
+  reveal?: boolean;
   caseId: string;
   row: Row;
   prev?: Row;
@@ -418,6 +439,7 @@ function ThreadItem({
             </div>
           )}
           <div className="selectable max-w-[85%] rounded-card bg-secondary px-4 py-2.5 text-[15px] leading-relaxed whitespace-pre-wrap text-secondary-foreground">{row.text}</div>
+          {row.delivery && <Delivery caseId={caseId} state={row.delivery} />}
         </div>
       );
     case "agent":
@@ -425,7 +447,7 @@ function ThreadItem({
         <div className="group/msg flex gap-3">
           <Logo className="mt-1 size-6" />
           <div className="min-w-0 flex-1">
-            <CitedText text={row.text} sources={row.sources ?? []} onOpen={onSource} />
+            <CitedText text={row.text} sources={row.sources ?? []} onOpen={onSource} reveal={reveal} />
             {!!row.sources?.length && (
               <div className="mt-3 flex flex-wrap gap-1.5">
                 {row.sources.map((s, i) => (
@@ -447,6 +469,8 @@ function ThreadItem({
       );
     case "tools":
       return <ToolsBlock row={row} />;
+    case "agents":
+      return <AgentsBlock row={row} />;
     case "question":
       return (
         <div className="sm:pl-9" data-pending={row.status === "pending" || undefined}>
@@ -488,6 +512,58 @@ function ThreadItem({
         <div className={cn("pl-9 text-[13px]", row.tone === "error" ? "text-destructive" : "text-muted-foreground")}>{row.text}</div>
       );
   }
+}
+
+/** Under a message sent while Reco worked: Queued with Send now, then Seen once Reco read it. */
+function Delivery({ caseId, state }: { caseId: string; state: "queued" | "seen" }) {
+  const { api } = useRunner();
+  const [sending, setSending] = useState(false);
+  if (state === "seen") return <span className="pr-1 text-[11px] text-muted-foreground animate-in fade-in">Seen</span>;
+  return (
+    <span className="flex items-center gap-2 pr-1 text-[11px] text-muted-foreground">
+      Queued
+      <button
+        type="button"
+        disabled={sending}
+        onClick={async () => {
+          setSending(true);
+          try {
+            await api?.sendNow(caseId);
+          } catch (e) {
+            toast.error(errorText(e));
+          }
+        }}
+        className="rounded-md bg-secondary px-2 py-0.5 font-medium text-foreground transition-colors hover:bg-accent disabled:opacity-60"
+      >
+        Send now
+      </button>
+    </span>
+  );
+}
+
+/** Reco's reply as it's being written: each new word comes in from a soft blur. */
+function StreamBubble({ text }: { text: string }) {
+  const paragraphs = text.split(/\n{2,}/);
+  let n = 0;
+  return (
+    <div className="flex gap-3">
+      <Logo className="mt-1 size-6" />
+      <div className="min-w-0 flex-1 font-serif text-[16px] leading-[1.65]">
+        {paragraphs.map((p, pi) => (
+          <p key={pi} className={cn("whitespace-pre-wrap", pi > 0 && "mt-3")}>
+            {p.split(/(\s+)/).map((w) => {
+              const key = n++;
+              return /^\s+$/.test(w) ? w : (
+                <span key={key} className="stream-word">
+                  {w.replace(/\*\*/g, "")}
+                </span>
+              );
+            })}
+          </p>
+        ))}
+      </div>
+    </div>
+  );
 }
 
 /** What the side panel shows: a plan ("plan:<row id>") or a file. */
@@ -593,13 +669,13 @@ function groupRows(thread: Row[]): (Row | Stack)[] {
  * Agent replies: real markdown (bold, lists, headings) with [n] citations. Hovering a citation
  * shows the source and highlights the claim it backs.
  */
-function CitedText({ text, sources, onOpen }: { text: string; sources: Source[]; onOpen: (s: Source) => void }) {
+function CitedText({ text, sources, onOpen, reveal }: { text: string; sources: Source[]; onOpen: (s: Source) => void; reveal?: boolean }) {
   const [active, setActive] = useState<number | null>(null);
   const md = useMemo(() => withCitationLinks(text), [text]);
   const ctx = useMemo(() => ({ active, setActive, sources, onOpen }), [active, sources, onOpen]);
   return (
     <CiteCtx.Provider value={ctx}>
-      <div className="selectable font-serif text-[16px] leading-[1.65] [&>*:first-child]:mt-0 [&>*:last-child]:mb-0">
+      <div className={cn("selectable font-serif text-[16px] leading-[1.65] [&>*:first-child]:mt-0 [&>*:last-child]:mb-0", reveal && "reveal-blocks")}>
         <ReactMarkdown skipHtml components={MD}>
           {md}
         </ReactMarkdown>

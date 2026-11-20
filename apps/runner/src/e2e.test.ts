@@ -83,7 +83,7 @@ async function until<T>(fn: () => Promise<T>, ok: (v: T) => boolean, ms = 15_000
   for (;;) {
     const v = await fn();
     if (ok(v)) return v;
-    if (Date.now() - t0 > ms) throw new Error(`timed out: ${JSON.stringify(v).slice(0, 400)}`);
+    if (Date.now() - t0 > ms) throw new Error(`timed out: ${JSON.stringify(v).slice(0, 3000)}`);
     await new Promise((r) => setTimeout(r, 150));
   }
 }
@@ -102,7 +102,21 @@ before(async () => {
         return res.end(JSON.stringify({ id: "mem", object: "chat.completion", created: 0, model: "mock", choices: [{ index: 0, finish_reason: "stop", message: { role: "assistant", content: JSON.stringify(learned) } }] }));
       }
       seen.push(parsed);
-      res.end(JSON.stringify(chatReply(n++)));
+      const reply = chatReply(n++);
+      if (!parsed.stream) return res.end(JSON.stringify(reply));
+      // Stream it the way OpenAI-compatible servers do: content in pieces, tool calls, then usage.
+      res.setHeader("content-type", "text/event-stream");
+      const msg = reply.choices[0].message;
+      const send = (delta: unknown, finish: string | null = null) =>
+        res.write(`data: ${JSON.stringify({ id: reply.id, object: "chat.completion.chunk", created: 0, model: "mock", choices: [{ index: 0, delta, finish_reason: finish }] })}\n\n`);
+      send({ role: "assistant", content: "" });
+      if (msg.content) for (const piece of msg.content.match(/.{1,12}/gs) ?? []) send({ content: piece });
+      (msg.tool_calls ?? []).forEach((t: { id: string; function: { name: string; arguments: string } }, index: number) =>
+        send({ tool_calls: [{ index, id: t.id, type: "function", function: { name: t.function.name, arguments: t.function.arguments } }] }),
+      );
+      send({}, reply.choices[0].finish_reason);
+      res.write(`data: ${JSON.stringify({ id: reply.id, object: "chat.completion.chunk", created: 0, model: "mock", choices: [], usage: { prompt_tokens: 100, completion_tokens: 10, total_tokens: 110 } })}\n\n`);
+      res.end("data: [DONE]\n\n");
     });
   });
   await new Promise<void>((r) => model.listen(0, "127.0.0.1", () => r()));

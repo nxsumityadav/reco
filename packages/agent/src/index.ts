@@ -1,5 +1,6 @@
 export { buildCaseGraph, CaseState, MAX_MODEL_STEPS, type Pause, type Resume } from "./graph";
 export { createModel, type ModelConfig } from "./model";
+export { costInr, dailyAllowanceInr, RECO_CLOUD_MODELS, SARVAM_PRICES, tokensForInr, type Usage } from "./pricing";
 export { ChatOpenCode, findOpenCode, localOpenCode, parseReply, renderPrompt, type OpenCodeClient } from "./opencode";
 export { decide, LIMITS, type AutonomyMode, type Decision, type Effect, type PolicyContext } from "./policy";
 export { systemPrompt, untrusted } from "./prompt";
@@ -17,3 +18,6 @@ export async function postgresCheckpointer(connectionString: string) {
   await saver.setup();
   return saver;
 }
+export * from "./legal";
+export { researchTool } from "./subagents";
+export type { HelperEvent } from "./subagents";

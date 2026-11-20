@@ -66,6 +66,23 @@ export function BrandLogo({ id, name, className }: { id?: string; name?: string;
   );
 }
 
+/** The maker's mark for a model id ("deepseekv4.1-flash" → DeepSeek, "glm5.3" → Z.ai), else the provider's. */
+export function modelMaker(provider: string, model: string): string | undefined {
+  const m = model.toLowerCase();
+  const found = (
+    [
+      [/deepseek/, "deepseek"],
+      [/glm|zhipu|z-ai/, "zai"],
+      [/gemma|gemini/, "gemini"],
+      [/claude/, "anthropic"],
+      [/^(gpt|o\d|chatgpt)/, "openai"],
+      [/mistral|mixtral|codestral/, "mistral"],
+      [/sarvam/, "sarvam"],
+    ] as [RegExp, string][]
+  ).find(([re]) => re.test(m))?.[1];
+  return found ?? (provider === "custom" ? undefined : provider);
+}
+
 export function Logo({ className }: { className?: string }) {
   return <img src="/logo.svg" alt="Reco" className={cn("size-6 flex-none select-none", className)} draggable={false} />;
 }

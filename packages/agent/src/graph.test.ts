@@ -279,3 +279,20 @@ test("replies with repeated ids from the provider don't overwrite earlier turns"
   const [p] = await pending(g, "t10");
   assert.equal(p?.type, "question", "the second turn ran instead of being swallowed");
 });
+
+test("the step budget is per run: a run that uses it ends quietly, and the next run starts fresh", async () => {
+  const { MAX_MODEL_STEPS } = await import("./graph");
+  const s = setup({ mode: "auto" });
+  const loop = Array.from({ length: MAX_MODEL_STEPS * 3 }, (_, i) => call("brand_lookup", { name: "Flipkart" }, `c${i}`));
+  const model = new ScriptedModel(loop);
+  const g = buildCaseGraph({ model, tools: s.tools, services: s.services, checkpointer: new MemorySaver() });
+
+  await g.invoke(start, { configurable: { thread_id: "tb", reco_run: "r1" }, recursionLimit: 200 });
+  assert.equal(model.seen.length, MAX_MODEL_STEPS, "stops at the budget");
+  const st = await g.getState({ configurable: { thread_id: "tb" } });
+  const said = (st.values.messages as BaseMessage[]).map((m) => String(m.content));
+  assert.ok(!said.some((t) => /step limit/i.test(t)), "no 'step limit' message for the user");
+
+  await g.invoke({ ...start, messages: [{ role: "user", content: "Continue." }] }, { configurable: { thread_id: "tb", reco_run: "r2" }, recursionLimit: 200 });
+  assert.equal(model.seen.length, MAX_MODEL_STEPS * 2, "a new run gets a full budget again");
+});

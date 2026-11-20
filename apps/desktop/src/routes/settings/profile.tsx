@@ -1,4 +1,4 @@
-import { InformationCircleIcon, SecurityLockIcon } from "@hugeicons/core-free-icons";
+import { SecurityLockIcon } from "@hugeicons/core-free-icons";
 import { invoke } from "@tauri-apps/api/core";
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
@@ -7,15 +7,16 @@ import { PlacePicker } from "@/components/place-picker";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { cn } from "@/lib/utils";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { errorText, isTauri } from "@/lib/native";
 import { useRunner } from "@/lib/runner";
 import { Section, SettingsHeader } from "./layout";
 
 const VAULT = [
-  { id: "phone", label: "Phone", autoComplete: "tel" },
-  { id: "pin_code", label: "PIN code", autoComplete: "postal-code" },
-  { id: "address", label: "Address", autoComplete: "street-address", wide: true },
+  { id: "phone", label: "Phone", autoComplete: "tel", placeholder: "98765 43210" },
+  { id: "pin_code", label: "PIN code", autoComplete: "postal-code", placeholder: "411001" },
+  { id: "address", label: "Address", autoComplete: "street-address", placeholder: "Flat, street, area", wide: true },
 ] as const;
 
 function Field({ id, label, ...props }: { id: string; label: string } & React.ComponentProps<typeof Input>) {
@@ -89,35 +90,37 @@ export function ProfileSettings() {
           <Field id="name" label="Full name" value={name} onChange={(e) => setName(e.target.value)} autoComplete="name" />
           <Field id="email" label="Email" type="email" value={email} onChange={(e) => setEmail(e.target.value)} autoComplete="email" />
           <PlacePicker state={place.state} city={place.city} onChange={setPlace} />
-          <div className="grid gap-4 rounded-2xl bg-secondary/50 p-4 sm:col-span-2 sm:grid-cols-2">
-            <div className="flex items-center gap-2 text-[13px] font-medium sm:col-span-2">
-              <Icon icon={SecurityLockIcon} className="size-4 text-primary" />
-              Private
-              <Tooltip>
-                <TooltipTrigger asChild>
-                  <button type="button" aria-label="About private details" className="inline-flex size-5 items-center justify-center rounded-full text-muted-foreground transition-colors hover:text-success">
-                    <Icon icon={InformationCircleIcon} className="size-3.5" />
-                  </button>
-                </TooltipTrigger>
-                <TooltipContent side="right" className="max-w-[240px] bg-success text-white [&>svg:last-child]:bg-success [&>svg:last-child]:fill-success">
-                  Encrypted on this Mac. Reco fills these into forms without its AI ever seeing them.
-                </TooltipContent>
-              </Tooltip>
+          {VAULT.map((f) => (
+            <div key={f.id} className={cn("grid gap-1.5", "wide" in f && "sm:col-span-2")}>
+              <Label htmlFor={f.id} className="flex items-center gap-1.5 text-[13px] font-medium">
+                {f.label}
+                <Tooltip>
+                  <TooltipTrigger asChild>
+                    <span tabIndex={-1} aria-label="Private" className="inline-flex text-muted-foreground transition-colors hover:text-success">
+                      <Icon icon={SecurityLockIcon} className="size-3.5" />
+                    </span>
+                  </TooltipTrigger>
+                  <TooltipContent side="right" className="max-w-[240px] bg-success text-white [&>svg:last-child]:bg-success [&>svg:last-child]:fill-success">
+                    Private. Encrypted on this Mac; Reco fills it into forms without its AI ever seeing it.
+                  </TooltipContent>
+                </Tooltip>
+              </Label>
+              <Input
+                id={f.id}
+                className="h-10"
+                type={f.id === "phone" ? "tel" : "text"}
+                inputMode={f.id === "address" ? undefined : "numeric"}
+                autoComplete={f.autoComplete}
+                placeholder={masked[f.id] ? `Saved · ${masked[f.id]}` : f.placeholder}
+                value={vault[f.id] ?? ""}
+                onChange={(e) => setVault((v) => ({ ...v, [f.id]: e.target.value }))}
+              />
             </div>
-            {VAULT.map((f) => (
-              <div key={f.id} className={"wide" in f ? "sm:col-span-2" : undefined}>
-                <Field
-                  id={f.id}
-                  label={f.label}
-                  type="password"
-                  autoComplete={f.autoComplete}
-                  placeholder={masked[f.id] ?? (f.id === "address" ? "Flat, street, area" : "")}
-                  value={vault[f.id] ?? ""}
-                  onChange={(e) => setVault((v) => ({ ...v, [f.id]: e.target.value }))}
-                />
-              </div>
-            ))}
-          </div>
+          ))}
+          <p className="flex items-center gap-1.5 text-[12px] text-muted-foreground sm:col-span-2">
+            <Icon icon={SecurityLockIcon} className="size-3.5 text-success" />
+            Phone, PIN code and address are encrypted on this Mac. Reco's AI never sees them.
+          </p>
           <div className="flex justify-end sm:col-span-2">
             <Button type="submit" disabled={busy}>
               Save profile

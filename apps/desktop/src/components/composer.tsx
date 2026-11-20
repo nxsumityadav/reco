@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router";
 import { fileIcon } from "@/components/file-preview";
 import { Icon } from "@/components/icon";
-import { BrandLogo } from "@/components/reco";
+import { BrandLogo, modelMaker } from "@/components/reco";
 import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { parseChoice, useAllModels } from "@/lib/models";
@@ -68,7 +68,7 @@ export function ModelPicker({ value, onChange }: { value?: string; onChange: (ch
     <DropdownMenu onOpenChange={(o) => !o && setQuery("")}>
       <DropdownMenuTrigger asChild>
         <Button variant="ghost" size="sm" className="max-w-[240px] gap-1.5 text-muted-foreground">
-          <BrandLogo id={current.provider === "custom" ? undefined : current.provider} name={current.label} className="size-4 rounded-[4px]" />
+          <BrandLogo id={modelMaker(current.provider, current.model)} name={current.label} className="size-4 rounded-[4px]" />
           <span className="truncate">{current.model}</span>
           <Icon icon={ArrowDown01Icon} className="size-3.5 flex-none opacity-70" />
         </Button>
@@ -102,6 +102,7 @@ export function ModelPicker({ value, onChange }: { value?: string; onChange: (ch
                   const on = current.provider === g.provider && current.model === m.id;
                   return (
                     <DropdownMenuItem key={m.id} onSelect={() => onChange(`${g.provider}/${m.id}`)} className="gap-2.5 rounded-lg px-2.5 py-1.5">
+                      {modelMaker(g.provider, m.id) !== g.provider && <BrandLogo id={modelMaker(g.provider, m.id)} className="size-3.5 rounded-[3px]" />}
                       <span className="min-w-0 flex-1 truncate text-[13px]">{m.name}</span>
                       <Icon icon={Tick02Icon} strokeWidth={2} className={cn("text-primary", !on && "invisible")} />
                     </DropdownMenuItem>

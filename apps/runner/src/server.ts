@@ -7,7 +7,7 @@ import type { Runner } from "./runs";
 import { seedMemory } from "./onboarding";
 import type { Settings, Store } from "./store";
 
-type Listener = (e: { type: string; caseId?: string }) => void;
+type Listener = (e: { type: string; caseId?: string; text?: string }) => void;
 
 /**
  * The local API the desktop app talks to. Bound to 127.0.0.1 only, and every request needs the
@@ -113,6 +113,10 @@ export function createServer(opts: { store: Store; runner: () => Runner; token: 
     opts.runner().plan(c.req.param("id"), c.req.param("row"), approved, plan, note);
     return c.json({ ok: true });
   });
+  app.post("/cases/:id/send-now", (c) => {
+    opts.runner().sendNow(c.req.param("id"));
+    return c.json({ ok: true });
+  });
   app.post("/cases/:id/rows/:row/handback", (c) => {
     opts.runner().handBack(c.req.param("id"), c.req.param("row"));
     return c.json({ ok: true });
@@ -169,6 +173,18 @@ export function createServer(opts: { store: Store; runner: () => Runner; token: 
   });
 
   // Memory
+  app.get("/usage", (c) => {
+    // Either ?days=N (ending today) or ?from=YYYY-MM-DD&to=YYYY-MM-DD, at most a year.
+    const iso = /^\d{4}-\d{2}-\d{2}$/;
+    const from = c.req.query("from");
+    const to = c.req.query("to");
+    if (from && to && iso.test(from) && iso.test(to)) {
+      const [a, b] = from <= to ? [from, to] : [to, from];
+      const n = Math.round((Date.parse(b) - Date.parse(a)) / 86_400_000) + 1;
+      return c.json({ days: store.usageHistory(Math.min(366, n), b) });
+    }
+    return c.json({ days: store.usageHistory(Math.min(366, Math.max(1, Number(c.req.query("days") ?? 30)))) });
+  });
   app.get("/memory", (c) => c.json({ files: store.memory(), log: store.memoryLog() }));
   app.put("/memory", async (c) => {
     const { path, content } = await c.req.json<{ path: string; content: string }>();

@@ -56,7 +56,8 @@
     "shortDescription": "A personal agent that gets brands to honour warranties, refunds and cancellations",
     "createUpdaterArtifacts": true,
     "resources": {
-      "../../runner/dist/runner.mjs": "runner.mjs"
+      "../../runner/dist/runner.mjs": "runner.mjs",
+      "../../../packages/agent/skills/": "skills/"
     },
     "macOS": {
       "entitlements": "Entitlements.plist",

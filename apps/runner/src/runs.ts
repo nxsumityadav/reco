@@ -7,9 +7,12 @@ import {
   buildCaseGraph,
   builtInTools,
   composioTools,
+  costInr,
   createModel,
   createSearch,
   indexWith,
+  MAX_MODEL_STEPS,
+  researchTool,
   memoryVault,
   mergeFacts,
   reflect,
@@ -22,6 +25,7 @@ import {
 import { z } from "zod";
 import { findAgentBrowser, localBrowser, refreshShot, typeIntoFocused } from "./browser";
 import { seedMemory } from "./onboarding";
+import { readUrl } from "./reader";
 import { FileSaver } from "./saver";
 import type { CaseRow, Source, Store, ThreadRow, ToolStepRow } from "./store";
 
@@ -33,7 +37,7 @@ export interface Secrets {
 
 export const LOCAL_USER = "reco-local-user";
 
-type Emit = (e: { type: "case" | "state"; caseId?: string }) => void;
+type Emit = (e: { type: "case" | "state" | "stream"; caseId?: string; text?: string }) => void;
 
 const toolLabel: Record<string, { kind: string; label: string; detail?: (a: Record<string, unknown>) => string | undefined }> = {
   memory_view: { kind: "memory", label: "Read memory" },
@@ -44,6 +48,9 @@ const toolLabel: Record<string, { kind: string; label: string; detail?: (a: Reco
   brand_lookup: { kind: "cases", label: "Looked up the brand", detail: (a) => String(a.name) },
   brand_update: { kind: "cases", label: "Saved a brand contact", detail: (a) => `${a.name}: ${a.field}` },
   web_search: { kind: "search", label: "Searched the web", detail: (a) => String(a.query) },
+  research: { kind: "search", label: "Researched in parallel", detail: (a) => `${(a.tasks as unknown[] | undefined)?.length ?? 0} helpers` },
+  case_law_search: { kind: "search", label: "Searched case law", detail: (a) => String(a.query) },
+  legal_verify: { kind: "search", label: "Checked a judgment", detail: (a) => String(a.case_name ?? hostOf(String(a.url))) },
   browser_open: { kind: "browser", label: "Opened a page", detail: (a) => hostOf(String(a.url)) },
   browser_fill: { kind: "browser", label: "Filled a field" },
   browser_click: { kind: "browser", label: "Clicked" },
@@ -102,7 +109,38 @@ export class Runner {
   /** Inputs that arrived while a case was running; they run in order right after. */
   /** Plan auto-continues per case: steps left last time, and tries without progress. */
   private stalls = new Map<string, { left: number; tries: number }>();
+  /** Runs in a row that ended because they used every step. */
+  private extensions = new Map<string, number>();
   private queue = new Map<string, ({ message: string } | { resume: Resume })[]>();
+
+  /** Messages sent while a case was running, read by the agent at its next step. */
+  private inbox = new Map<string, { rowId: string; text: string }[]>();
+  /** Stops the current run's model call (Send now). */
+  private aborts = new Map<string, AbortController>();
+
+  /** Hand the waiting messages to the agent and mark them Seen. */
+  private takeInbox(caseId: string) {
+    const items = this.inbox.get(caseId) ?? [];
+    this.inbox.delete(caseId);
+    for (const m of items) this.store.updateRow(caseId, m.rowId, { delivery: "seen" } as Partial<ThreadRow>);
+    if (items.length) this.emit({ type: "case", caseId });
+    return items.map((m) => m.text);
+  }
+
+  /** Send now: stop the model call in progress and start again with what the user wrote. */
+  sendNow(caseId: string) {
+    const ac = this.aborts.get(caseId);
+    if (ac && this.running.has(caseId)) ac.abort();
+    else if (this.inbox.get(caseId)?.length) void this.run(caseId, { message: this.takeInbox(caseId).join("\n\n") });
+  }
+
+  /** The model id a case uses, for pricing. */
+  private modelIdFor(caseId: string) {
+    const c = this.store.case(caseId);
+    const [provider, ...rest] = (c?.model ?? "").split("/");
+    const m = this.secrets.models.find((x) => x.provider === provider) ?? this.secrets.models[0];
+    return m?.provider === provider && rest.length ? rest.join("/") : (m?.model ?? "");
+  }
 
   private enqueue(caseId: string, input: { message: string } | { resume: Resume }) {
     if (this.running.has(caseId)) {
@@ -129,6 +167,7 @@ export class Runner {
       vault: Object.keys(this.secrets.vault).filter((k) => this.secrets.vault[k as keyof Secrets["vault"]]),
       browser: findAgentBrowser() ? "local" : null,
       search: this.searchProvider(),
+      usage: this.store.usageToday(),
     };
   }
 
@@ -145,6 +184,12 @@ export class Runner {
       brands: {
         list: async () => s.brands(),
         update: async (name, field, contact) => s.saveBrands(s.brands().map((b) => (b.name === name ? { ...b, [field]: contact } : b))),
+      },
+      inbox: { take: async (id) => this.takeInbox(id) },
+      usage: {
+        record: async (id, u) => {
+          s.recordUsage({ ...u, inr: costInr(this.modelIdFor(id), u), model: this.modelIdFor(id) });
+        },
       },
       memory: {
         list: async () => s.memory(),
@@ -207,6 +252,7 @@ export class Runner {
       },
       events: { log: async (id, kind, body) => s.audit(id, kind, body) },
       search,
+      reader: { read: readUrl },
       browser: findAgentBrowser()
         ? {
             start: async (id) => {
@@ -298,7 +344,7 @@ export class Runner {
     };
   }
 
-  private async tools(caseId: string): Promise<GuardedTool[]> {
+  private async tools(caseId: string, model?: ReturnType<typeof createModel>): Promise<GuardedTool[]> {
     const scope = { userId: LOCAL_USER, caseId, services: this.services(caseId), browser: { session: null } };
     const list = [...builtInTools(scope), this.caseTool(caseId), this.planStepTool(caseId)];
     if (this.secrets.services.composio) {
@@ -309,18 +355,53 @@ export class Runner {
         this.store.push(caseId, { type: "notice", tone: "error", text: `Couldn't load your apps from Composio: ${(e as Error).message}` });
       }
     }
+    // Helpers that research in parallel, using the same read-only tools and the case's model.
+    const helpers = model
+      ? researchTool(model, list, {
+          onUsage: (u) => this.store.recordUsage({ ...u, inr: costInr(this.modelIdFor(caseId), u), model: this.modelIdFor(caseId) }),
+          onRun: (tasks) => this.helperRow(caseId, tasks),
+        })
+      : null;
+    if (helpers) list.push(helpers);
     return list.map((g) => this.timed(caseId, g));
   }
 
   private stepsRow = new Map<string, string>(); // caseId -> current "tools" row id
 
+  /** Shows a set of parallel helpers as one card and keeps each helper's row live. */
+  private helperRow(caseId: string, tasks: string[]) {
+    // The helpers' card comes after the steps so far; later steps start a new block below it.
+    this.stepsRow.delete(caseId);
+    const t0 = Date.now();
+    const id = this.store.push(caseId, { type: "agents", helpers: tasks.map((task) => ({ task, status: "running" as const, tools: 0 })) }).id;
+    this.emit({ type: "case", caseId });
+    return (i: number, e: import("@reco/agent").HelperEvent) => {
+      const row = this.store.thread(caseId).find((r) => r.id === id);
+      if (!row || row.type !== "agents") return;
+      const helpers = row.helpers.map((h, j) => {
+        if (j !== i) return h;
+        if (e.type === "tool") return { ...h, tools: h.tools + 1 };
+        const secs = Math.round((Date.now() - t0) / 100) / 10;
+        return e.type === "done" ? { ...h, status: "done" as const, secs, finding: e.text.slice(0, 4000) } : { ...h, status: "failed" as const, secs, finding: e.error };
+      });
+      this.store.updateRow(caseId, id, { helpers } as Partial<ThreadRow>);
+      this.emit({ type: "case", caseId });
+    };
+  }
+
   /** Wraps a tool so each call shows up, timed, in the case's reasoning block. */
   private timed(caseId: string, g: GuardedTool): GuardedTool {
     const original = g.tool;
     const meta = toolLabel[original.name];
-    if (original.name === "ask_user" || original.name === "request_handoff" || original.name === "propose_plan" || original.name === "request_connector") return g;
+    if (["ask_user", "request_handoff", "propose_plan", "request_connector", "research"].includes(original.name)) {
+      if (original.name !== "research") return g;
+      // Counted, but shown as its own card (helperRow) rather than a step.
+      const inner = original;
+      return { ...g, tool: tool(async (args: Record<string, unknown>) => (this.store.recordTool("research"), inner.invoke(args)), { name: inner.name, description: inner.description, schema: (inner as StructuredToolInterface).schema as z.ZodObject<z.ZodRawShape> }) };
+    }
     const wrapped = tool(
       async (args: Record<string, unknown>) => {
+        this.store.recordTool(original.name);
         const step: ToolStepRow = {
           kind: meta?.kind ?? "mcp",
           label: meta?.label ?? original.name.replace(/_/g, " ").toLowerCase(),
@@ -379,6 +460,7 @@ export class Runner {
     this.store.saveCase(c);
     for (const f of fileIds) this.reassignFile(f, c.id);
     this.store.push(c.id, { type: "user", text, fileIds });
+    this.store.recordChars("user", text.length);
     this.emit({ type: "state" });
     void this.run(c.id, { message: text });
     return c;
@@ -392,6 +474,7 @@ export class Runner {
     for (const f of fileIds) this.reassignFile(f, caseId);
     const thread = this.store.thread(caseId);
     this.store.push(caseId, { type: "user", text, fileIds });
+    this.store.recordChars("user", text.length);
 
     // Writing while Reco waits on questions answers them: the open questions are hidden and the
     // agent resumes with what the user wrote.
@@ -420,6 +503,16 @@ export class Runner {
       return { queued: this.enqueue(caseId, { message: text }) };
     }
 
+    // Reco is working: it reads this at its next step (Queued, then Seen).
+    if (this.running.has(caseId)) {
+      const row = [...this.store.thread(caseId)].reverse().find((r) => r.type === "user");
+      if (row) {
+        this.store.updateRow(caseId, row.id, { delivery: "queued" } as Partial<ThreadRow>);
+        this.inbox.set(caseId, [...(this.inbox.get(caseId) ?? []), { rowId: row.id, text }]);
+      }
+      this.emit({ type: "case", caseId });
+      return { queued: true };
+    }
     this.emit({ type: "case", caseId });
     return { queued: this.enqueue(caseId, { message: text }) };
   }
@@ -431,11 +524,16 @@ export class Runner {
     for (const f of fileIds) this.reassignFile(f, caseId);
     // Questions asked together can be answered in any order; the agent resumes on the one it's
     // paused on and picks up the others' saved answers as it reaches them.
-    const head = thread.find((r) => r.type === "question" && r.waiting);
-    const resume = !head || head.id === rowId;
+    const head = thread.find((r) => r.type === "question" && r.waiting && r.status === "pending");
     this.store.updateRow(caseId, rowId, { answer, fileIds, status: "answered", waiting: false } as Partial<ThreadRow>);
-    if (resume) this.enqueue(caseId, { resume: { answer, fileIds } });
-    else this.emit({ type: "case", caseId });
+    if (!head || head.id === rowId) return void this.enqueue(caseId, { resume: { answer, fileIds } });
+    // Paused on a question the app can't show (no text, from an older model reply): skip it so
+    // the answers the user did give carry the case forward instead of leaving it stuck.
+    if (head.type === "question" && (!head.question?.trim() || head.question === "undefined")) {
+      this.store.updateRow(caseId, head.id, { status: "skipped", waiting: false } as Partial<ThreadRow>);
+      return void this.enqueue(caseId, { resume: { answer: "(Not answered: that question had no text.)" } });
+    }
+    this.emit({ type: "case", caseId });
   }
 
   decide(caseId: string, rowId: string, approved: boolean, args?: Record<string, unknown>) {
@@ -483,6 +581,18 @@ export class Runner {
   tick() {
     const now = new Date().toISOString();
     for (const c of this.store.cases()) {
+      // Stuck on a question with no text while every visible question is answered: move on.
+      if (!this.running.has(c.id) && c.status === "needs_you") {
+        const t = this.store.thread(c.id);
+        const head = t.find((r) => r.type === "question" && r.waiting && r.status === "pending");
+        const blank = head?.type === "question" && (!head.question?.trim() || head.question === "undefined");
+        const otherOpen = t.some((r) => r !== head && (r.type === "question" || r.type === "approval" || r.type === "plan" || r.type === "connect" || r.type === "handoff") && r.status === "pending");
+        if (head && blank && !otherOpen) {
+          this.store.updateRow(c.id, head.id, { status: "skipped", waiting: false } as Partial<ThreadRow>);
+          void this.run(c.id, { resume: { answer: "(Not answered: that question had no text.)" } });
+          continue;
+        }
+      }
       if (c.status === "waiting" && c.nextCheckAt && c.nextCheckAt <= now && !this.running.has(c.id)) {
         this.store.patchCase(c.id, { nextCheckAt: undefined });
         void this.run(c.id, { message: "Scheduled check: see if the brand has replied, then continue the active plan from its first unfinished step." });
@@ -507,7 +617,7 @@ export class Runner {
     }
 
     this.running.add(caseId);
-    let followUp: { resume: Resume } | null = null;
+    let followUp: { resume: Resume } | { message: string } | null = null;
     this.store.patchCase(caseId, { status: "working" });
     this.emit({ type: "state" });
     this.stepsRow.delete(caseId);
@@ -515,20 +625,43 @@ export class Runner {
     try {
       const graph = buildCaseGraph({
         model,
-        tools: await this.tools(caseId),
+        tools: await this.tools(caseId, model),
         services: this.services(caseId),
         checkpointer: this.saver,
         vault: memoryVault(this.secrets.vault),
         testingLocks: true,
       });
-      const cfg = { configurable: { thread_id: caseId }, recursionLimit: 80 };
+      const runKey = crypto.randomUUID();
+      const cfg = { configurable: { thread_id: caseId, reco_run: runKey }, recursionLimit: 4 * MAX_MODEL_STEPS };
       const before = (await graph.getState(cfg)).values?.messages?.length ?? 0;
       const payload =
         "resume" in input
           ? new Command({ resume: input.resume })
           : { userId: LOCAL_USER, caseId, messages: [{ role: "user", content: input.message }] };
 
-      await graph.invoke(payload as never, cfg);
+      // Stream the reply text to the app as it's written; Send now aborts the model call.
+      const ac = new AbortController();
+      this.aborts.set(caseId, ac);
+      let streamed = "";
+      let streamId = "";
+      let lastEmit = 0;
+      const stream = await graph.stream(payload as never, { ...cfg, signal: ac.signal, streamMode: "messages" });
+      for await (const item of stream as AsyncIterable<[BaseMessage, { langgraph_node?: string }]>) {
+        const [chunk, meta] = item;
+        if (meta?.langgraph_node !== "agent" || chunk.getType?.() === "human") continue;
+        const piece = typeof chunk.content === "string" ? chunk.content : "";
+        if (!piece) continue;
+        if (chunk.id && chunk.id !== streamId) {
+          streamId = chunk.id;
+          streamed = "";
+        }
+        streamed += piece;
+        if (Date.now() - lastEmit > 60) {
+          lastEmit = Date.now();
+          this.emit({ type: "stream", caseId, text: streamed });
+        }
+      }
+      this.emit({ type: "stream", caseId, text: "" });
 
       const st = await graph.getState(cfg);
       const msgs = (st.values.messages ?? []) as BaseMessage[];
@@ -545,6 +678,7 @@ export class Runner {
             return f ? { ...src, excerpt: f.text.replace(/^#.*$/m, "").replace(/\s+/g, " ").trim().slice(0, 220) } : src;
           });
           this.store.push(caseId, { type: "agent", ...parsed });
+          this.store.recordChars("reco", t.length);
         }
       }
 
@@ -579,6 +713,19 @@ export class Runner {
         this.store.push(caseId, { type: "plan", title: p.title, plan: p.plan, steps: p.steps, progress: p.steps.map(() => "todo" as const), status: "pending" });
       }
 
+      // The run used all its steps mid-task: carry on in a fresh run instead of telling the user
+      // it stopped. At most 5 in a row, so a loop can't spend without end.
+      const budget = st.values.budget as { run: string; n: number } | undefined;
+      if (!p && !followUp && budget?.run === runKey && budget.n >= MAX_MODEL_STEPS) {
+        const n = (this.extensions.get(caseId) ?? 0) + 1;
+        this.extensions.set(caseId, n);
+        if (n <= 5) followUp = { message: "Continue where you left off. Don't repeat what's already done." };
+        else {
+          this.extensions.delete(caseId);
+          this.store.push(caseId, { type: "notice", tone: "info", text: "Reco has worked on this for a long stretch, so it paused here. Send a message to carry on." });
+        }
+      } else this.extensions.delete(caseId);
+
       const now = this.store.case(caseId)!;
       if (now.status !== "resolved" && !followUp) this.store.patchCase(caseId, { status: p ? "needs_you" : "waiting" });
       // An approved plan with steps left, no question pending and no check-in scheduled: carry on
@@ -595,6 +742,10 @@ export class Runner {
       // A finished step (not waiting on the user): learn from it, in the background.
       if (!p && this.store.settings().memoryAuto) void this.learn(caseId, model, msgs);
     } catch (e) {
+      this.emit({ type: "stream", caseId, text: "" });
+      // Send now stopped this run on purpose: no error. The cleanup below starts the next run
+      // with the waiting message.
+      if (this.aborts.get(caseId)?.signal.aborted) return;
       const msg = (e as Error).message ?? String(e);
       this.store.push(caseId, { type: "notice", tone: "error", text: friendlyError(msg) });
       this.store.patchCase(caseId, { status: "needs_you" });
@@ -611,6 +762,9 @@ export class Runner {
         void this.run(caseId, followUp);
         return;
       }
+      this.aborts.delete(caseId);
+      const left = this.takeInbox(caseId);
+      if (left.length) this.queue.set(caseId, [...(this.queue.get(caseId) ?? []), { message: left.join("\n\n") }]);
       const q = this.queue.get(caseId);
       if (q?.length) {
         const [next, ...rest] = q;

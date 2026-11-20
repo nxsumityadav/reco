@@ -1,5 +1,6 @@
 import {
   AiBrain01Icon,
+  Analytics01Icon,
   Plug01Icon,
   Settings01Icon,
   SecurityLockIcon,
@@ -14,6 +15,7 @@ const sections: { to: string; label: string; icon: IconData }[] = [
   { to: "profile", label: "Profile", icon: UserCircleIcon },
   { to: "models", label: "Models", icon: AiBrain01Icon },
   { to: "connectors", label: "Connectors", icon: Plug01Icon },
+  { to: "usage", label: "Usage", icon: Analytics01Icon },
   { to: "privacy", label: "Privacy", icon: SecurityLockIcon },
 ];
 

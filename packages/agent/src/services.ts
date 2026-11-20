@@ -54,6 +54,14 @@ export interface Services {
     list(): Promise<import("./brands").BrandRecord[]>;
     update(name: string, field: import("./brands").BrandField, contact: import("./brands").BrandContact): Promise<void>;
   };
+  /** Messages the user sent while this run was working; the agent reads them at its next step. */
+  inbox?: {
+    take(caseId: string): Promise<string[]>;
+  };
+  /** Record what each model call used, for daily allowances. */
+  usage?: {
+    record(caseId: string, usage: { input: number; cached: number; output: number }): Promise<void>;
+  };
   memory: {
     list(userId: string): Promise<MemoryFile[]>;
     write(userId: string, path: string, content: string, by: "agent" | "user"): Promise<void>;
@@ -80,6 +88,10 @@ export interface Services {
   search: {
     query(q: string): Promise<SearchResult[]>;
   } | null;
+  /** Fetches a public page or PDF as text (judgments, statutes). Read-only, no cookies. */
+  reader?: {
+    read(url: string): Promise<{ title: string; text: string }>;
+  };
   browser: {
     start(caseId: string): Promise<BrowserSession>;
   } | null;

@@ -16,9 +16,8 @@ const starters = [
 ];
 
 function greeting(name: string) {
-  const h = new Date().getHours();
-  const g = h < 12 ? "Good morning" : h < 17 ? "Good afternoon" : "Good evening";
-  return name ? `${g}, ${name.split(" ")[0]}` : g;
+  const first = name.trim().split(" ")[0];
+  return first ? `How can I help, ${first}?` : "How can I help?";
 }
 
 export function HomeRoute() {
@@ -34,7 +33,6 @@ export function HomeRoute() {
           <Logo className="size-9" />
           <div>
             <div className="font-serif text-[28px] leading-tight font-medium tracking-[-0.01em] sm:text-[32px]">{greeting(state?.settings.profile.name ?? "")}</div>
-            <div className="mt-1 text-[15px] text-muted-foreground">Tell Reco what a brand owes you. It keeps at it until it's sorted.</div>
           </div>
         </div>
 

@@ -1,6 +1,7 @@
 import type { BaseChatModel } from "@langchain/core/language_models/chat_models";
-import { AIMessage, SystemMessage, ToolMessage, type BaseMessage } from "@langchain/core/messages";
-import { Annotation, END, interrupt, MessagesAnnotation, START, StateGraph, type BaseCheckpointSaver } from "@langchain/langgraph";
+import { AIMessage, HumanMessage, SystemMessage, ToolMessage, type BaseMessage } from "@langchain/core/messages";
+import { Annotation, END, interrupt, MessagesAnnotation, START, StateGraph, type BaseCheckpointSaver, type LangGraphRunnableConfig } from "@langchain/langgraph";
+import { foldThread, lean, pickMemory, removals } from "./context";
 import { outgoingText } from "./guard";
 import { decide, type Decision, type ToolCallInfo } from "./policy";
 import { systemPrompt, untrusted } from "./prompt";
@@ -36,11 +37,20 @@ export const CaseState = Annotation.Root({
   caseId: Annotation<string>,
   system: Annotation<string>({ reducer: (_, b) => b, default: () => "" }),
   sentThisRun: Annotation<number>({ reducer: (a, b) => a + b, default: () => 0 }),
+  /** Old checkpoints carry a lifetime step count; kept so they still load. Not used. */
   steps: Annotation<number>({ reducer: (a, b) => a + b, default: () => 0 }),
+  /** Model calls in the current run. Keyed by the run so it starts at 0 every run. */
+  /** Running notes on the part of this case's thread that was folded away to keep context small. */
+  summary: Annotation<string>({ reducer: (_, b) => b, default: () => "" }),
+  budget: Annotation<{ run: string; n: number }>({ reducer: (_, b) => b, default: () => ({ run: "", n: 0 }) }),
 });
 type S = typeof CaseState.State;
 
-export const MAX_MODEL_STEPS = 24;
+/** Model calls per run. When a run uses them all, it ends quietly and the runner starts the next. */
+export const MAX_MODEL_STEPS = 30;
+
+/** The run a graph call belongs to: the runner passes configurable.reco_run, fresh per run. */
+export const runKeyOf = (config?: LangGraphRunnableConfig) => String((config?.configurable as { reco_run?: string } | undefined)?.reco_run ?? "");
 
 export interface BuildOptions {
   model: BaseChatModel;
@@ -53,6 +63,9 @@ export interface BuildOptions {
   /** Encrypted personal fields. Placeholders are filled inside tools; outputs are masked. */
   vault?: Vault;
 }
+
+const index_ = (m: { index: string; more: string[] }) =>
+  m.more.length ? `${m.index}\n\n(Not loaded, read with memory_view if relevant: ${m.more.join(", ")})` : m.index;
 
 export function buildCaseGraph(o: BuildOptions) {
   const byName = new Map(o.tools.map((t) => [t.tool.name, t]));
@@ -70,41 +83,64 @@ export function buildCaseGraph(o: BuildOptions) {
       sv.files.list(caseId),
       sv.cases.get(caseId),
     ]);
-    const index = memory.find((m) => m.path === "MEMORY.md")?.content ?? "";
-    const rest = memory.filter((m) => m.path !== "MEMORY.md").map((m) => `## ${m.path}\n${m.content}`).join("\n\n");
+    // Memory: the index plus what matters to this case; the rest on request with memory_view.
+    const mem = pickMemory(memory, [record.brand, record.title, record.kind]);
     const mask = (t: string) => (o.vault ? redact(t, o.vault) : Promise.resolve(t));
+    // Files: whole when they're short, otherwise the opening of each; case_files reads them in full.
+    const perFile = files.reduce((n, f) => n + f.text.length, 0) > 12_000 ? 1500 : 6000;
     const fileText = files.length
-      ? untrusted("case files", await mask(files.map((f) => `### ${f.name}\n${f.text.slice(0, 6000)}`).join("\n\n")))
+      ? untrusted(
+          "case files",
+          await mask(files.map((f) => `### ${f.name}\n${f.text.slice(0, perFile)}${f.text.length > perFile ? "\n… (more: call case_files)" : ""}`).join("\n\n")),
+        )
       : "No files attached yet.";
+
+    // A long thread is folded into running notes so every call doesn't re-read the whole history.
+    const fold = await foldThread(o.model, state.messages, state.summary, (u) => void sv.usage?.record(caseId, u).catch(() => {})).catch(() => null);
+    const summary = fold?.summary ?? state.summary;
     const safeBrief = await mask(brief);
 
     const system = systemPrompt({
       today: o.today?.() ?? new Date().toDateString(),
       userName: settings.userName,
       mode: settings.mode,
-      memoryIndex: index,
-      memoryFiles: rest,
+      memoryIndex: index_(mem),
+      memoryFiles: mem.files,
+      threadSummary: summary,
       pastCases: past,
       caseBrief: `${record.title} — ${record.brand} (${record.kind}), stage ${record.stage}.\nOrder: ${record.orderRef ?? "unknown"}\nApproved recipients: ${record.allowedRecipients.join(", ") || "none yet"}${record.activePlan ? `\n\n${record.activePlan}` : ""}\n\n${safeBrief}\n\nFiles:\n${fileText}`,
       tools: o.tools.map((t) => t.tool.name),
       vaultFields: o.vault ? await o.vault.available() : [],
     });
     await sv.events.log(caseId, "run_started", { mode: settings.mode });
-    return { system };
+    return {
+      system,
+      sentThisRun: -state.sentThisRun,
+      ...(fold ? { summary: fold.summary, messages: removals(fold.remove) } : {}),
+    };
   }
 
   /** 2. The model decides the next step. */
-  async function agent(state: S): Promise<Partial<S>> {
-    if (state.steps >= MAX_MODEL_STEPS) {
-      return {
-        messages: [new AIMessage("I've reached the step limit for this run. I'll pick this up on the next check.")],
-      };
-    }
-    const reply = await model.invoke([new SystemMessage(state.system), ...state.messages]);
+  async function agent(state: S, config?: LangGraphRunnableConfig): Promise<Partial<S>> {
+    const run = runKeyOf(config);
+    const used = state.budget?.run === run ? state.budget.n : 0;
+    // Out of steps for this run: stop without a message. The runner sees it and continues in a fresh run.
+    if (used >= MAX_MODEL_STEPS) return {};
+    // Anything the user wrote while this run was working is read now, before the next decision,
+    // the way Claude reads a message sent mid-task.
+    const incoming = ((await o.services.inbox?.take(state.caseId)) ?? []).map(
+      (t) => new HumanMessage({ id: crypto.randomUUID(), content: `(Sent while you were working) ${t}` }),
+    );
+    const reply = await model.invoke([new SystemMessage(state.system), ...lean(state.messages), ...incoming], { signal: config?.signal });
     // Some OpenAI-compatible servers reuse or omit response ids; the messages reducer merges
     // messages with the same id, which would silently overwrite an earlier turn. Make each unique.
     reply.id = crypto.randomUUID();
-    return { messages: [reply], steps: 1 };
+    const u = reply.usage_metadata;
+    if (u) {
+      const cached = (u.input_token_details as { cache_read?: number } | undefined)?.cache_read ?? 0;
+      await o.services.usage?.record(state.caseId, { input: u.input_tokens ?? 0, cached, output: u.output_tokens ?? 0 }).catch(() => {});
+    }
+    return { messages: [...incoming, reply], budget: { run, n: used + 1 } };
   }
 
   /**
@@ -253,7 +289,7 @@ export function buildCaseGraph(o: BuildOptions) {
 
   const route = (state: S) => {
     const last = state.messages.at(-1);
-    return last instanceof AIMessage && last.tool_calls?.length && state.steps < MAX_MODEL_STEPS ? "tools" : END;
+    return last instanceof AIMessage && last.tool_calls?.length ? "tools" : END;
   };
 
   return new StateGraph(CaseState)

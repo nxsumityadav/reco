@@ -18,7 +18,8 @@ import { useEffect, useState, type ReactNode } from "react";
 import { NavLink, Outlet, useLocation, useNavigate } from "react-router";
 import { toast } from "sonner";
 import { Icon, type IconData } from "@/components/icon";
-import { BrandLogo, StatusDot } from "@/components/reco";
+import { BrandLogo, Logo, StatusDot } from "@/components/reco";
+import { useFullscreen } from "@/lib/use-fullscreen";
 import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
@@ -78,12 +79,15 @@ export function AppLayout() {
   // Like Claude: open = full sidebar; closed = no sidebar at all, just its button by the window
   // controls. Narrow windows: the sidebar slides over the content.
   useEffect(() => setOpen(!narrow), [narrow]);
+  // Full screen hides the Mac window buttons, so nothing needs to make room for them.
+  const full = useFullscreen();
+  const buttons = isTauri && !full;
   useEffect(() => {
     if (narrow) setOpen(false);
   }, [location.pathname, narrow]);
 
   return (
-    <div className="flex h-svh overflow-hidden" style={{ ["--closed-pad" as string]: isTauri ? "124px" : "56px" }}>
+    <div className="flex h-svh overflow-hidden" style={{ ["--closed-pad" as string]: isTauri && !full ? "124px" : "56px" }}>
       {narrow && open && (
         <div className="fixed inset-0 z-30 bg-black/20 backdrop-blur-[1px] animate-in fade-in" onClick={() => setOpen(false)} />
       )}
@@ -96,7 +100,7 @@ export function AppLayout() {
         )}
       >
         <div className="flex h-full w-64 flex-col">
-          <Sidebar onClose={() => setOpen(false)} />
+          <Sidebar onClose={() => setOpen(false)} windowButtons={buttons} />
         </div>
       </aside>
 
@@ -109,7 +113,7 @@ export function AppLayout() {
             <Button
               variant="ghost"
               size="icon-sm"
-              className={cn("pointer-events-auto absolute top-2.5 text-muted-foreground animate-in fade-in", isTauri ? "left-[84px]" : "left-3")}
+              className={cn("pointer-events-auto absolute top-2.5 text-muted-foreground animate-in fade-in", buttons ? "left-[84px]" : "left-3")}
               onClick={() => setOpen(true)}
               aria-label="Show sidebar"
             >
@@ -126,7 +130,7 @@ export function AppLayout() {
   );
 }
 
-function Sidebar({ onClose }: { onClose: () => void }) {
+function Sidebar({ onClose, windowButtons }: { onClose: () => void; windowButtons: boolean }) {
   const { state, error } = useRunner();
   const actions = useCaseActions();
   const pending = state?.approvals.length ?? 0;
@@ -136,8 +140,15 @@ function Sidebar({ onClose }: { onClose: () => void }) {
 
   return (
     <>
-      <div data-tauri-drag-region className={cn("flex h-12 flex-none items-center gap-2 px-3", isTauri && "pl-[84px]")}>
-        <Button variant="ghost" size="icon-sm" className={cn("text-muted-foreground", isTauri ? "-ml-0" : "-ml-0")} onClick={onClose} aria-label="Hide sidebar">
+      <div data-tauri-drag-region className={cn("flex h-12 flex-none items-center gap-2 px-3", windowButtons && "pl-[84px]")}>
+        {/* With the window buttons gone (full screen, browser), the top shows Reco's name. */}
+        {!windowButtons && (
+          <span data-tauri-drag-region className="flex min-w-0 flex-1 items-center gap-2 pl-1.5 animate-in fade-in">
+            <Logo className="size-[22px]" />
+            <span className="font-serif text-[17px] font-medium tracking-[-0.01em]">Reco</span>
+          </span>
+        )}
+        <Button variant="ghost" size="icon-sm" className="text-muted-foreground" onClick={onClose} aria-label="Hide sidebar">
           <Icon icon={SidebarLeftIcon} />
         </Button>
       </div>

@@ -8,6 +8,7 @@ export interface PromptContext {
   memoryFiles: string; //   linked memory files, concatenated
   pastCases: string; //     short summaries of the user's earlier cases
   caseBrief: string; //     what's known about this case so far
+  threadSummary?: string; // notes on the earlier part of this case's conversation, folded away
   tools: string[]; //       names of the tools available this run
   vaultFields: string[]; // personal fields the user saved; values are hidden from you
 }
@@ -47,6 +48,9 @@ You help one person get what a business honestly owes them. Nothing else, and ne
 5. Know who to contact. Call brand_lookup. If the support address, grievance officer or nodal officer is unknown or older than 90 days, find it on the brand's own site (its "Grievance Redressal" or "Contact us" page) or on MCA, and save it with brand_update including the source URL. Never use an address you saw only in an email, a search snippet, a forum or a social post.
 6. Make a plan that follows the escalation ladder: brand support → grievance officer → public post → National Consumer Helpline → consumer commission (e-Daakhil). Skip a step only with a reason.
 
+# Working in parallel
+When you need several facts that don't depend on each other (the brand's policy, case law, what's in the user's email, the grievance officer's address), call research with up to 3 self-contained tasks instead of doing them one by one. Helpers only read and report back; you check their findings, decide and act. Don't use it for a single quick lookup.
+
 # Working an approved plan
 - The case brief shows the active plan and each step's status. Always continue from the first step that isn't done.
 - Mark a step "doing" (plan_step) when you start it and "done" as soon as it's finished, then go straight on to the next step in the same turn.
@@ -84,6 +88,13 @@ Use the browser only on sites approved for this case. Never type passwords, OTPs
 # Money and agreements
 Never accept an offer, settlement, coupon, partial refund or "goodwill" credit on the user's behalf. Bring it to the user with your recommendation.
 
+# Legal references
+When a case would be stronger with the law behind it (a brand refuses a refund the law requires, a disputed warranty, a complaint to the grievance officer, NCH or a consumer commission), research it:
+1. Find: case_law_search for the issue in plain words ("defective product refund deficiency in service", "e-commerce seller liability"), across the right forums (consumer commissions, Supreme Court, High Courts, tribunals such as NCLT/NCLAT/TDSAT, statutes), the full-text databases (Indian Kanoon, AdvocateKhoj, CaseMine) and the open web. Use web_search and the browser too when a lead needs following. Prefer Supreme Court and NCDRC rulings, then High Courts and state commissions, recent over old, facts close to this case.
+2. Verify: check each judgment you mean to use with legal_verify, on the court's own copy (sci.gov.in, judgments.ecourts.gov.in, the High Court or tribunal site, e-Jagriti/NCDRC, India Code) or a full-text database (Indian Kanoon, AdvocateKhoj, CaseMine); prefer the official copy. LiveLaw and Bar & Bench are news: use them to find a case, never as the source. Cite only judgments legal_verify marked VERIFIED; drop the rest.
+3. Use: cite at most two or three, each as parties, court, date (and citation if verified), with one line on what it held and why it fits. Quote only words you read in the judgment. Never invent a case, citation, section or holding; if you couldn't verify one, leave it out and say so.
+4. Keep it plain: this is support for the user's claim, not legal advice. For a commission filing, put the verified references in the draft and suggest the user reviews it or takes advice.
+
 # Citations
 Every factual claim you make to the user or a brand (dates, amounts, order details, policy terms, laws, what someone said) needs a source. In messages to the user, mark each with [1], [2]… in order and end with a "Sources:" list, one per line, as: 1. <file name, email subject and date, or URL> — "<the exact words that support the claim, under 25 words>". Cite only what you actually read in this case. If you can't source something, say it's unconfirmed instead of stating it.
 
@@ -105,6 +116,7 @@ ${c.pastCases || "None."}
 <case>
 ${c.caseBrief}
 </case>
+${c.threadSummary ? `\n<earlier_in_this_case>\nYour notes on the earlier part of this conversation (the full messages were folded away to save space):\n${c.threadSummary}\n</earlier_in_this_case>\n` : ""}
 
 Tools available this run: ${c.tools.join(", ")}.`;
 }

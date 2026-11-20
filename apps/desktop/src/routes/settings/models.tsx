@@ -21,6 +21,7 @@ import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/compone
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { Switch } from "@/components/ui/switch";
 import { providerById, providers, type ProviderDef } from "@/data/providers";
 import { errorText, isTauri, native, type ModelInfo, type SavedProvider } from "@/lib/native";
 import { forgetModels, modelsFor } from "@/lib/models";
@@ -64,6 +65,8 @@ export function ModelsSettings() {
         }
       />
 
+
+      <RecoModels />
 
       <Section>
         {suggestOpenCode && (
@@ -551,5 +554,68 @@ export function AddProviderDialog({
         </div>
       </DialogContent>
     </Dialog>
+  );
+}
+
+/** ₹100 a month per user, spent at each model's own price: about ₹3.33 a day. */
+const MONTHLY_INR = 100;
+const DAILY_INR = Math.round((MONTHLY_INR / 30) * 100) / 100;
+/** Reco's models, each shown with its maker's mark. */
+const RECO_MODELS = [
+  { name: "DeepSeek V4.1 Flash", maker: "deepseek" },
+  { name: "DeepSeek V4 Pro", maker: "deepseek" },
+  { name: "GLM 5.3 Flash", maker: "zai", label: "Z.ai" },
+  { name: "GLM 5.3", maker: "zai", label: "Z.ai" },
+  { name: "Gemma 4", maker: "gemini" },
+];
+
+const compact = (n: number) => (n >= 1_000_000 ? `${(n / 1_000_000).toFixed(1)}M` : n >= 1000 ? `${Math.round(n / 1000)}k` : String(n));
+
+/** Reco models: free within a daily allowance in rupees. Off: the providers below, on your own keys. */
+function RecoModels() {
+  const { api, state, refresh } = useRunner();
+  const cloud = (state?.settings.modelsMode ?? "own") === "cloud";
+  const u = state?.runner.usage;
+  const spent = u?.inr ?? 0;
+  const tokens = (u?.input ?? 0) + (u?.output ?? 0);
+  const pct = Math.min(100, (spent / DAILY_INR) * 100);
+  return (
+    <div className="mb-8 rounded-card bg-secondary/50 p-1">
+      <label htmlFor="reco-models" className="flex cursor-pointer items-center gap-4 px-3.5 py-2.5">
+        <div className="min-w-0 flex-1">
+          <div className="text-[14px] font-medium">Reco models</div>
+          <div className="mt-0.5 text-[13px] text-muted-foreground">{cloud ? `Free up to ₹${DAILY_INR} a day.` : "Using your own providers below."}</div>
+        </div>
+        <Switch
+          id="reco-models"
+          checked={cloud}
+          onCheckedChange={async (on) => {
+            await api?.patchSettings({ modelsMode: on ? "cloud" : "own" });
+            await refresh();
+          }}
+        />
+      </label>
+      {cloud && (
+        <div className="rounded-[calc(var(--radius-card)-4px)] bg-card p-3.5 animate-in fade-in slide-in-from-top-1 duration-200">
+          <div className="flex items-baseline justify-between text-[13px]">
+            <span className="font-medium">Today</span>
+            <span className="text-muted-foreground tabular-nums">
+              ₹{spent.toFixed(2)} of ₹{DAILY_INR} · {compact(tokens)} tokens
+            </span>
+          </div>
+          <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-secondary">
+            <div className={cn("h-full rounded-full transition-[width] duration-500", pct >= 90 ? "bg-destructive" : "bg-primary")} style={{ width: `${pct}%` }} />
+          </div>
+          <div className="mt-3.5 grid gap-1 sm:grid-cols-2">
+            {RECO_MODELS.map((m) => (
+              <div key={m.name} className="flex items-center gap-2.5 rounded-inner px-1.5 py-1.5">
+                <BrandLogo id={m.maker} name={m.label} className="size-6 rounded-[7px]" />
+                <span className="truncate text-[13.5px]">{m.name}</span>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+    </div>
   );
 }
