@@ -34,7 +34,7 @@
       }
     ],
     "security": {
-      "csp": "default-src 'self'; img-src 'self' data: asset: https:; style-src 'self' 'unsafe-inline'; font-src 'self' data:; connect-src 'self' ipc: http://ipc.localhost https://*.supabase.co https://*.vercel.app",
+      "csp": "default-src 'self'; img-src 'self' data: asset: https: http://127.0.0.1:*; style-src 'self' 'unsafe-inline'; font-src 'self' data:; frame-src 'self' http://127.0.0.1:*; connect-src 'self' ipc: http://ipc.localhost http://127.0.0.1:* https://*.supabase.co https://*.vercel.app",
       "devCsp": null
     },
     "macOSPrivateApi": true
@@ -59,14 +59,29 @@
       "../../runner/dist/runner.mjs": "runner.mjs"
     },
     "macOS": {
-      "entitlements": "Entitlements.plist"
+      "entitlements": "Entitlements.plist",
+      "dmg": {
+        "background": "dmg/background.tiff",
+        "windowSize": {
+          "width": 660,
+          "height": 428
+        },
+        "appPosition": {
+          "x": 170,
+          "y": 190
+        },
+        "applicationFolderPosition": {
+          "x": 490,
+          "y": 190
+        }
+      }
     }
   },
   "plugins": {
     "updater": {
       "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEExQUQwOUI4MTY2M0ZFQzYKUldURy9tTVd1QW10b1dsUGExQVAycEtBaHlGdnVkNjFWKzJ0VlVZU1R6enUxTXN1blAwSU5QQnkK",
       "endpoints": [
-        "https://github.com/RECO_GITHUB_REPO/releases/latest/download/latest.json"
+        "https://github.com/nxsumityadav/reco/releases/latest/download/latest.json"
       ]
     }
   }

@@ -14,6 +14,7 @@ import {
 import { useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
 import { Icon } from "@/components/icon";
+import { SecretInput } from "@/components/key-field";
 import { BrandLogo } from "@/components/reco";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
@@ -473,17 +474,7 @@ export function AddProviderDialog({
               )}
               <div className="grid gap-1.5">
                 <Label htmlFor="key" className="text-[13px]">API key</Label>
-                <Input
-                  id="key"
-                  type="password"
-                  autoFocus
-                  value={apiKey}
-                  onChange={(e) => setApiKey(e.target.value)}
-                  placeholder={provider.keyHint}
-                  spellCheck={false}
-                  autoComplete="off"
-                 
-                />
+                <SecretInput autoFocus value={apiKey} onChange={setApiKey} onEnter={() => void test()} placeholder={provider.keyHint} />
                 {provider.keyUrl && <p className="text-xs text-muted-foreground">{provider.keyUrl}</p>}
               </div>
               {!isTauri && (

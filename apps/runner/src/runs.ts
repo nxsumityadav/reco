@@ -1,4 +1,5 @@
 import { join } from "node:path";
+import { splitSources } from "./sources";
 import { AIMessage, type BaseMessage } from "@langchain/core/messages";
 import { tool, type StructuredToolInterface } from "@langchain/core/tools";
 import { Command } from "@langchain/langgraph";
@@ -71,26 +72,6 @@ function textOf(m: BaseMessage): string {
 }
 
 /** Split "…body…\n\nSources:\n1. Invoice.pdf\n2. https://…" into text and sources. */
-function splitSources(text: string): { text: string; sources?: Source[] } {
-  const m = text.match(/\n\s*\**sources?\**:?\s*\n([\s\S]+)$/i);
-  if (!m) return { text: text.trim() };
-  const sources = m[1]
-    .split("\n")
-    .map((l) => l.replace(/^\s*(?:[-*]|\[?\d+\]?[.)]?)\s*/, "").trim())
-    .filter(Boolean)
-    .map((l) => {
-      const url = l.match(/https?:\/\/\S+/)?.[0]?.replace(/[).,]+$/, "");
-      const quote = l.match(/[“"]([^”"]{4,})[”"]/)?.[1];
-      const title = l
-        .replace(url ?? "", "")
-        .replace(/[“"][^”"]*[”"]/, "")
-        .replace(/[\s—–:-]+$/, "")
-        .trim();
-      return { title: title || url || l, url, excerpt: quote };
-    });
-  return { text: text.slice(0, m.index).trim(), sources };
-}
-
 const channelOf = (toolName: string): ThreadRow extends infer _ ? "email" | "x" | "linkedin" | "reddit" | "browser" | "other" : never => {
   if (toolName.startsWith("GMAIL")) return "email";
   if (toolName.startsWith("TWITTER")) return "x";
@@ -365,9 +346,17 @@ export class Runner {
   }
 
   answer(caseId: string, rowId: string, answer: string, fileIds: string[] = []) {
-    this.store.updateRow(caseId, rowId, { answer, status: "answered" } as Partial<ThreadRow>);
+    const thread = this.store.thread(caseId);
+    const row = thread.find((r) => r.id === rowId);
+    if (!row || row.type !== "question" || row.status !== "pending") throw new Error("That question was already answered");
     for (const f of fileIds) this.reassignFile(f, caseId);
-    void this.run(caseId, { resume: { answer, fileIds } });
+    // Questions asked together can be answered in any order; the agent resumes on the one it's
+    // paused on and picks up the others' saved answers as it reaches them.
+    const head = thread.find((r) => r.type === "question" && r.waiting);
+    const resume = !head || head.id === rowId;
+    this.store.updateRow(caseId, rowId, { answer, fileIds, status: "answered", waiting: false } as Partial<ThreadRow>);
+    if (resume) void this.run(caseId, { resume: { answer, fileIds } });
+    else this.emit({ type: "case", caseId });
   }
 
   decide(caseId: string, rowId: string, approved: boolean, args?: Record<string, unknown>) {
@@ -416,6 +405,7 @@ export class Runner {
     }
 
     this.running.add(caseId);
+    let followUp: { resume: Resume } | null = null;
     this.store.patchCase(caseId, { status: "working" });
     this.emit({ type: "state" });
     this.stepsRow.delete(caseId);
@@ -459,7 +449,22 @@ export class Runner {
       const pauses = st.tasks.flatMap((t) => t.interrupts.map((i) => i.value as Pause));
       const p = pauses[0];
       if (p?.type === "question") {
-        this.store.push(caseId, { type: "question", question: p.question, why: p.why, options: p.options, acceptFiles: p.acceptFiles, status: "pending" });
+        const b = p.batch;
+        const find = () => this.store.thread(caseId).find((r) => r.type === "question" && b && r.batch === b.id && r.batchIndex === b.index);
+        let row = find();
+        if (b && !row) {
+          // First question of a set: show the whole set now.
+          for (const [i, q] of b.all.entries()) {
+            if (i < b.index) continue;
+            this.store.push(caseId, { type: "question", ...q, status: "pending", batch: b.id, batchIndex: i });
+          }
+          row = find();
+        }
+        if (!row) row = this.store.push(caseId, { type: "question", question: p.question, why: p.why, options: p.options, acceptFiles: p.acceptFiles, status: "pending" });
+        if (row.type === "question" && row.status === "answered") {
+          // Already answered while the agent was on an earlier question: carry straight on.
+          followUp = { resume: { answer: row.answer ?? "", fileIds: row.fileIds ?? [] } };
+        } else this.store.updateRow(caseId, row.id, { waiting: true } as Partial<ThreadRow>);
       } else if (p?.type === "approval") {
         this.store.push(caseId, { type: "approval", tool: p.tool, channel: channelOf(p.tool), title: approvalTitle(p.tool), args: p.args, reason: p.reason, status: "pending" });
       } else if (p?.type === "handoff") {
@@ -467,7 +472,7 @@ export class Runner {
       }
 
       const now = this.store.case(caseId)!;
-      if (now.status !== "resolved") this.store.patchCase(caseId, { status: p ? "needs_you" : "waiting" });
+      if (now.status !== "resolved" && !followUp) this.store.patchCase(caseId, { status: p ? "needs_you" : "waiting" });
       // A finished step (not waiting on the user): learn from it, in the background.
       if (!p && this.store.settings().memoryAuto) void this.learn(caseId, model, msgs);
     } catch (e) {
@@ -483,6 +488,10 @@ export class Runner {
       this.running.delete(caseId);
       this.emit({ type: "state" });
       this.emit({ type: "case", caseId });
+      if (followUp) {
+        void this.run(caseId, followUp);
+        return;
+      }
       const q = this.queue.get(caseId) as { message: string }[] | undefined;
       if (q?.length) {
         const [next, ...rest] = q;

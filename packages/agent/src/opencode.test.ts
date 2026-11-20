@@ -47,6 +47,26 @@ test("tool calls are parsed from tags, fenced JSON or a bare object; unknown too
   assert.equal(d.tool_calls?.length, 0);
 });
 
+test("tool calls closed with DeepSeek DSML tags still parse, and the markup never shows", () => {
+  const specs2 = [{ name: "ask_user", parameters: {} }];
+  const leaked =
+    '<tool_call>{"name":"ask_user","args":{"question":"What\'s the problem?","why":"I need to know.","options":["Warranty claim","Refund not received"]}}</｜DSML｜parameter>\n</｜DSML｜invoke>\n</｜DSML｜calls>';
+  const a = parseReply(leaked, specs2);
+  assert.equal(a.tool_calls?.length, 1);
+  assert.equal(a.tool_calls?.[0]?.name, "ask_user");
+  assert.deepEqual(a.tool_calls?.[0]?.args.options, ["Warranty claim", "Refund not received"]);
+  assert.equal(a.content, "");
+
+  const dsml =
+    '<｜DSML｜function_calls>\n<｜DSML｜invoke name="ask_user">\n<｜DSML｜parameter name="question" string="true">Which brand?</｜DSML｜parameter>\n<｜DSML｜parameter name="options" string="false">["Flipkart","Amazon"]</｜DSML｜parameter>\n</｜DSML｜invoke>\n</｜DSML｜function_calls>';
+  const b = parseReply(dsml, specs2);
+  assert.equal(b.tool_calls?.[0]?.name, "ask_user");
+  assert.deepEqual(b.tool_calls?.[0]?.args, { question: "Which brand?", options: ["Flipkart", "Amazon"] });
+
+  const c = parseReply("Done. I wrote to Flipkart.</｜DSML｜calls>", specs2);
+  assert.equal(c.content, "Done. I wrote to Flipkart.");
+});
+
 test("ChatOpenCode works as a tool-calling chat model", async () => {
   const prompts: string[] = [];
   const client: OpenCodeClient = {

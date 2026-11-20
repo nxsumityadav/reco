@@ -6,7 +6,7 @@ import { BrandLogo } from "@/components/reco";
 import { Segmented } from "@/components/segmented";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
-import { Input } from "@/components/ui/input";
+import { SecretInput } from "@/components/key-field";
 import { appConnectors, browserProviders, searchProviders, type KeyedService } from "@/data/connectors";
 import { errorText, isTauri, native, openExternal } from "@/lib/native";
 import { useRunner } from "@/lib/runner";
@@ -247,10 +247,11 @@ export function KeyDialog({
   const [value, setValue] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  // Reset only when a different service opens (the parent re-renders often).
   useEffect(() => {
     setValue("");
     setError("");
-  }, [service]);
+  }, [service?.id]);
 
   return (
     <Dialog open={!!service} onOpenChange={(o) => !o && onClose()}>
@@ -280,7 +281,7 @@ export function KeyDialog({
                 <DialogDescription className="mt-0.5 text-[13px]">{last4 ? `Saved ••••${last4}` : `Get a key at ${service.site}`}</DialogDescription>
               </div>
             </div>
-            <Input type="password" autoFocus value={value} onChange={(e) => setValue(e.target.value)} placeholder={last4 ? "Paste a new key to replace it" : "Paste key"} autoComplete="off" spellCheck={false} className="h-10" />
+            <SecretInput autoFocus value={value} onChange={setValue} placeholder={last4 ? "Paste a new key to replace it" : "Paste key"} />
             {!isTauri && <p className="text-[12px] text-muted-foreground">Keys can only be tested and saved in the Mac app.</p>}
             {error && <p className="rounded-lg bg-destructive/10 px-3 py-2 text-[13px] text-destructive">{error}</p>}
             <div className="flex items-center justify-between">

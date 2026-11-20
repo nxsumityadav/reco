@@ -10,6 +10,8 @@ import { Label } from "@/components/ui/label";
 import type { AutonomyMode } from "@/lib/store";
 import { errorText, native } from "@/lib/native";
 import { KeychainBanner } from "@/components/keychain-banner";
+import { KeyField } from "@/components/key-field";
+import { providerById } from "@/data/providers";
 import { PlacePicker } from "@/components/place-picker";
 import { Segmented, type SegmentOption } from "@/components/segmented";
 import { useRunner, type Prefs } from "@/lib/runner";
@@ -58,6 +60,20 @@ interface Choice {
   limit: string; //    what the free tier gives you
   needsKey: boolean;
   site?: string;
+  keyHint?: string;
+}
+
+/** A good everyday model for a provider, so onboarding doesn't need a model step. */
+function pickModel(provider: string, ids: string[]) {
+  const prefer: Record<string, string[]> = {
+    gemini: ["gemini-2.5-flash", "gemini-flash-latest", "gemini-2.0-flash"],
+    anthropic: ["sonnet", "haiku"],
+  };
+  for (const p of prefer[provider] ?? []) {
+    const hit = ids.find((id) => id.includes(p) && !/preview|exp|lite|image|tts|audio/i.test(id));
+    if (hit) return hit;
+  }
+  return ids[0];
 }
 
 /** The user's own OpenCode install: offered first when it's found. */
@@ -95,7 +111,7 @@ const slots: { key: SlotKey; title: string; sub: string; options: Choice[]; opti
     key: "apps",
     title: "Connect your apps",
     sub: "Lets Reco read order emails and write to brands from your Gmail, X and more.",
-    options: [{ id: "composio", name: "Composio", limit: "Free plan · no card needed", needsKey: true, site: "composio.dev" }],
+    options: [{ id: "composio", name: "Composio", limit: "Free plan · no card needed", needsKey: true, site: "platform.composio.dev", keyHint: "Paste your Composio project key (ak_…)" }],
   },
 ];
 
@@ -146,6 +162,30 @@ export function OnboardingRoute() {
   };
 
   const models = state?.runner.models.map((m) => m.provider) ?? [];
+
+  // Keys pasted right on the page: tested for real, then stored encrypted.
+  const [savedLast4, setSavedLast4] = useState<Record<string, string>>({});
+  const loadSaved = () =>
+    native
+      .listSavedProviders()
+      .then((list) => setSavedLast4(Object.fromEntries(list.map((p) => [p.provider, p.last4]))))
+      .catch(() => {});
+  useEffect(() => {
+    void loadSaved();
+  }, []);
+  const saveServiceKey = async (id: string, key: string) => {
+    const l4 = await native.saveServiceKey(id, key);
+    setKeys((k) => ({ ...k, [id]: l4 }));
+    await reload();
+  };
+  const saveModelKey = async (id: string, key: string) => {
+    const list = await native.listModels(id, key);
+    const model = pickModel(id, list.map((m) => m.id));
+    if (!model) throw new Error("This key works but has no chat models available.");
+    await native.saveProvider({ provider: id, label: providerById(id).name, apiKey: key, model });
+    await loadSaved();
+    await reload();
+  };
   const allSlots = slots.map((sl) => (sl.key === "model" && openCode ? { ...sl, options: [LOCAL, ...sl.options] } : sl));
   const ready = (c: Choice) =>
     c.id === "chrome"
@@ -256,6 +296,8 @@ export function OnboardingRoute() {
                             </span>
                           ) : c.id === "chrome" ? (
                             <span className="inline-flex h-8 items-center text-[12px] text-muted-foreground">Not installed</span>
+                          ) : c.needsKey ? (
+                            <span className="inline-flex h-8 items-center text-[12px] text-muted-foreground">{sel ? "Paste key below" : "Needs a key"}</span>
                           ) : (
                             <Button
                               size="sm"
@@ -284,6 +326,18 @@ export function OnboardingRoute() {
                     );
                   })}
                 </div>
+                {choiceFor(slot).needsKey && (
+                  <div className="mt-5">
+                    <KeyField
+                      key={choiceFor(slot).id}
+                      name={choiceFor(slot).name}
+                      site={choiceFor(slot).site}
+                      placeholder={choiceFor(slot).keyHint}
+                      saved={slot.key === "model" ? savedLast4[choiceFor(slot).id] : keys[choiceFor(slot).id]}
+                      onSave={(key) => (slot.key === "model" ? saveModelKey(choiceFor(slot).id, key) : saveServiceKey(choiceFor(slot).id, key))}
+                    />
+                  </div>
+                )}
                 {slot.key === "model" && (
                   <button type="button" onClick={() => setModelFor("")} className="mt-4 px-1 text-[13px] text-muted-foreground hover:text-foreground">
                     {models.length && !slot.options.some((o) => models.includes(o.id)) ? `Using ${state?.runner.models[0]?.label}. ` : ""}

@@ -1,0 +1,29 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><style>
+@font-face { font-family: Inter; src: url("../../node_modules/@fontsource-variable/inter/files/inter-latin-wght-normal.woff2") format("woff2"); font-weight: 100 900; }
+html,body { margin:0; width:660px; height:400px; overflow:hidden; }
+body {
+  font-family: Inter, -apple-system, sans-serif;
+  background:
+    radial-gradient(55% 60% at 88% -10%, rgb(255 222 196 / .35), transparent 70%),
+    radial-gradient(50% 70% at -8% 45%, rgb(110 210 235 / .30), transparent 70%),
+    radial-gradient(70% 80% at 105% 110%, rgb(122 92 255 / .55), transparent 70%),
+    linear-gradient(165deg, #6d6a8e 0%, #5d5984 55%, #554f86 100%);
+  position:relative; color:#fff;
+}
+/* soft spotlights where the two icons sit */
+.spot { position:absolute; top:190px; width:220px; height:220px; margin:-110px 0 0 -110px; border-radius:50%;
+  background: radial-gradient(closest-side, rgb(255 255 255 / .16), transparent); }
+.chev { position:absolute; top:182px; width:14px; height:14px; border-right:3px solid #fff; border-top:3px solid #fff;
+  transform: rotate(45deg); border-radius:2px; }
+.caption { position:absolute; left:0; right:0; top:318px; text-align:center; }
+.caption b { display:block; font-size:16px; font-weight:600; letter-spacing:-.01em; }
+.caption span { display:block; margin-top:5px; font-size:12.5px; color:rgb(255 255 255 / .75); }
+</style></head><body>
+<div class="spot" style="left:170px"></div>
+<div class="spot" style="left:490px"></div>
+<div class="chev" style="left:300px; opacity:.35"></div>
+<div class="chev" style="left:320px; opacity:.65"></div>
+<div class="chev" style="left:340px; opacity:1"></div>
+<div class="caption"><b>Drag Reco into Applications</b><span>Then open it from Launchpad or Spotlight</span></div>
+</body></html>

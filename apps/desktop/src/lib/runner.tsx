@@ -1,5 +1,6 @@
 // Client for the local runner (apps/runner): the real cases, threads, files and memory.
 import { invoke } from "@tauri-apps/api/core";
+import { notifyChanges, prepareNotifications } from "@/lib/notify";
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { isTauri } from "@/lib/native";
 
@@ -198,6 +199,12 @@ export function RunnerProvider({ children }: { children: ReactNode }) {
   const [caseVersion, setCaseVersion] = useState<Record<string, number>>({});
   const [keychain, setKeychain] = useState<Ctx["keychain"]>({ status: isTauri ? "loading" : "ready" });
   const es = useRef<EventSource | null>(null);
+  const last = useRef<AppState | null>(null);
+  const show = useCallback((next: AppState) => {
+    void notifyChanges(last.current, next);
+    last.current = next;
+    setState(next);
+  }, []);
   const gen = useRef(-1);
   const busy = useRef(false);
 
@@ -207,7 +214,8 @@ export function RunnerProvider({ children }: { children: ReactNode }) {
     setApi(a);
     setError(null);
     try {
-      setState(await a.state());
+      show(await a.state());
+      prepareNotifications();
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     }
@@ -218,13 +226,13 @@ export function RunnerProvider({ children }: { children: ReactNode }) {
       try {
         const e = JSON.parse(m.data) as { type: string; caseId?: string };
         if (e.type === "case" && e.caseId) setCaseVersion((v) => ({ ...v, [e.caseId!]: (v[e.caseId!] ?? 0) + 1 }));
-        void a.state().then(setState).catch(() => {});
+        void a.state().then(show).catch(() => {});
       } catch {
         /* ignore */
       }
     };
     es.current = src;
-  }, []);
+  }, [show]);
 
   const reconnect = useCallback(async () => {
     if (busy.current) return;
@@ -245,9 +253,9 @@ export function RunnerProvider({ children }: { children: ReactNode }) {
     // If the runner restarts on its own (crash recovery), follow it to its new port.
     const watch = isTauri
       ? setInterval(async () => {
-          if (busy.current) return;
           const info = await invoke<Info>("runner_info").catch(() => null);
           if (info) setKeychain({ status: info.keychain, error: info.keychainError });
+          if (busy.current) return;
           if (info && info.generation !== gen.current && (info.url || info.error)) void reconnect();
         }, 1500)
       : undefined;
@@ -266,7 +274,7 @@ export function RunnerProvider({ children }: { children: ReactNode }) {
       keychain,
       caseVersion,
       refresh: async () => {
-        if (api) setState(await api.state());
+        if (api) show(await api.state());
       },
       reload: async () => {
         if (!isTauri) return;
@@ -283,7 +291,7 @@ export function RunnerProvider({ children }: { children: ReactNode }) {
         }
       },
     }),
-    [api, error, connecting, state, keychain, caseVersion, attach],
+    [api, error, connecting, state, keychain, caseVersion, attach, show],
   );
 
   return <RunnerCtx.Provider value={value}>{children}</RunnerCtx.Provider>;

@@ -169,28 +169,94 @@ export function renderPrompt(messages: BaseMessage[], tools: ToolSpec[]): string
   return out.join("\n\n");
 }
 
-/** Pull <tool_call> JSON out of the reply. Unknown tools or bad JSON are left as text. */
+/** The JSON object starting at `from` (balanced braces, strings respected), or null. */
+function jsonAt(text: string, from: number): { raw: string; end: number } | null {
+  const start = text.indexOf("{", from);
+  if (start < 0) return null;
+  let depth = 0;
+  let inStr = false;
+  for (let i = start; i < text.length; i++) {
+    const ch = text[i];
+    if (inStr) {
+      if (ch === "\\") i++;
+      else if (ch === '"') inStr = false;
+    } else if (ch === '"') inStr = true;
+    else if (ch === "{") depth++;
+    else if (ch === "}" && --depth === 0) return { raw: text.slice(start, i + 1), end: i + 1 };
+  }
+  return null;
+}
+
+// DeepSeek's own tool-call markup, with ASCII or fullwidth bars: <｜DSML｜invoke name="x">…
+const DSML = String.raw`[|｜]\s*DSML\s*[|｜]`;
+const TAG_JUNK = new RegExp(String.raw`</?\s*(?:${DSML}\s*[\w-]*|tool_calls?|function_calls?|invoke|parameter)\b[^>]*>`, "gi");
+
+/**
+ * Pull tool calls out of the reply. Accepts <tool_call>{json}</tool_call> however the model closes
+ * it, a bare JSON object, and DeepSeek's DSML invoke blocks. Unknown tools are dropped, and tool-call
+ * markup never reaches the user as text.
+ */
 export function parseReply(reply: string, tools: ToolSpec[]): AIMessage {
   const names = new Set(tools.map((t) => t.name));
   const calls: { id: string; name: string; args: Record<string, unknown>; type: "tool_call" }[] = [];
+  const add = (name: string | undefined, args: unknown) => {
+    if (!name || !names.has(name)) return false;
+    calls.push({ id: `oc_${crypto.randomUUID().slice(0, 12)}`, name, args: (args && typeof args === "object" ? args : {}) as Record<string, unknown>, type: "tool_call" });
+    return true;
+  };
   const take = (raw: string) => {
     try {
-      const j = JSON.parse(raw) as { name?: string; tool?: string; args?: Record<string, unknown>; arguments?: Record<string, unknown> };
-      const name = j.name ?? j.tool;
-      if (!name || !names.has(name)) return false;
-      calls.push({ id: `oc_${crypto.randomUUID().slice(0, 12)}`, name, args: j.args ?? j.arguments ?? {}, type: "tool_call" });
-      return true;
+      const j = JSON.parse(raw) as { name?: string; tool?: string; args?: unknown; arguments?: unknown; parameters?: unknown };
+      return add(j.name ?? j.tool, j.args ?? j.arguments ?? j.parameters);
     } catch {
       return false;
     }
   };
-  let rest = reply.replace(/<tool_call>\s*([\s\S]*?)\s*<\/tool_call>/g, (all, body: string) => (take(body.replace(/^```(?:json)?|```$/g, "").trim()) ? "" : all));
-  // Some models answer with a bare JSON object instead of the tags.
+
+  let rest = reply;
+  // 1. <tool_call>{...}  (closing tag optional: some models close it with their own markup)
+  const opens = [...reply.matchAll(/<tool_call>/gi)];
+  if (opens.length) {
+    let cleaned = "";
+    let pos = 0;
+    for (const m of opens) {
+      const at = m.index ?? 0;
+      if (at < pos) continue;
+      const obj = jsonAt(reply, at + m[0].length);
+      if (obj && take(obj.raw)) {
+        cleaned += reply.slice(pos, at);
+        pos = obj.end;
+      }
+    }
+    rest = cleaned + reply.slice(pos);
+  }
+
+  // 2. DeepSeek DSML: <｜DSML｜invoke name="tool"><｜DSML｜parameter name="k" ...>v</｜DSML｜parameter>…
+  const invoke = new RegExp(String.raw`<\s*${DSML}\s*invoke\s+name="([^"]+)"\s*>([\s\S]*?)<\/\s*${DSML}\s*invoke\s*>`, "gi");
+  const param = new RegExp(String.raw`<\s*${DSML}\s*parameter\s+name="([^"]+)"([^>]*)>([\s\S]*?)<\/\s*${DSML}\s*parameter\s*>`, "gi");
+  rest = rest.replace(invoke, (all, name: string, body: string) => {
+    const args: Record<string, unknown> = {};
+    for (const p of body.matchAll(param)) {
+      const raw = p[3].trim();
+      const isString = /string\s*=\s*"true"/i.test(p[2]);
+      try {
+        args[p[1]] = isString ? raw : JSON.parse(raw);
+      } catch {
+        args[p[1]] = raw;
+      }
+    }
+    return add(name, args) ? "" : all;
+  });
+
+  // 3. A bare JSON object as the whole reply.
   if (!calls.length) {
     const bare = rest.trim().replace(/^```(?:json)?\s*|\s*```$/g, "");
     if (bare.startsWith("{") && take(bare)) rest = "";
   }
-  return new AIMessage({ id: crypto.randomUUID(), content: calls.length ? "" : rest.trim(), tool_calls: calls });
+
+  // Never show tool-call markup as text.
+  rest = rest.replace(TAG_JUNK, "").trim();
+  return new AIMessage({ id: crypto.randomUUID(), content: calls.length ? "" : rest, tool_calls: calls });
 }
 
 export class ChatOpenCode extends BaseChatModel {

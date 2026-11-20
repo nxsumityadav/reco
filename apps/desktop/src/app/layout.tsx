@@ -301,6 +301,7 @@ function ProfileMenu({ compact }: { compact?: boolean }) {
             try {
               const v = await updater.check(true);
               if (!v) toast("You're up to date", { description: `Reco ${updater.current}` });
+              else toast(`Getting Reco ${v} ready`, { description: "It installs in the background. You'll see Restart when it's done." });
             } catch {
               toast.error("Couldn't check for updates");
             }
