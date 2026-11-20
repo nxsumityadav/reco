@@ -1,3 +1,4 @@
+import { existsSync } from "node:fs";
 import { resolve } from "node:path";
 import type { IncomingMessage } from "node:http";
 import react from "@vitejs/plugin-react";
@@ -44,6 +45,23 @@ function devApi(): Plugin {
   };
 }
 
+/** `vite preview` serves the prerendered pages at clean URLs, as Vercel does. */
+function previewCleanUrls(): Plugin {
+  return {
+    name: "reco-preview-clean-urls",
+    configurePreviewServer(server) {
+      const dist = resolve(import.meta.dirname, "dist");
+      server.middlewares.use((req, _res, next) => {
+        const [path, query = ""] = (req.url ?? "/").split("?");
+        if (path && path !== "/" && !path.includes(".") && existsSync(resolve(dist, `.${path.replace(/\/$/, "")}.html`))) {
+          req.url = `${path.replace(/\/$/, "")}.html${query ? `?${query}` : ""}`;
+        }
+        next();
+      });
+    },
+  };
+}
+
 async function toRequest(req: IncomingMessage): Promise<Request> {
   const chunks: Buffer[] = [];
   for await (const c of req) chunks.push(c as Buffer);
@@ -53,31 +71,10 @@ async function toRequest(req: IncomingMessage): Promise<Request> {
   return new Request(`http://${req.headers.host}${req.url}`, { method: req.method, headers, body });
 }
 
-/** `/privacy` → `privacy/index.html` locally, as Vercel's clean URLs do in production. */
-function cleanUrls(): Plugin {
-  const rewrite = (req: IncomingMessage, _res: unknown, next: () => void) => {
-    const m = /^\/(privacy|terms)\/?(\?.*)?$/.exec(req.url ?? "");
-    if (m) req.url = `/${m[1]}/index.html${m[2] ?? ""}`;
-    next();
-  };
-  return {
-    name: "reco-clean-urls",
-    configureServer: (server) => void server.middlewares.use(rewrite),
-    configurePreviewServer: (server) => void server.middlewares.use(rewrite),
-  };
-}
-
 export default defineConfig({
-  plugins: [react(), tailwindcss(), cleanUrls(), devApi()],
+  plugins: [react(), tailwindcss(), devApi(), previewCleanUrls()],
   resolve: { alias: { "@": resolve(import.meta.dirname, "src") } },
+  define: { __BUILD_YEAR__: JSON.stringify(new Date().getFullYear()) },
   server: { port: 4321 },
-  build: {
-    rollupOptions: {
-      input: {
-        main: resolve(import.meta.dirname, "index.html"),
-        privacy: resolve(import.meta.dirname, "privacy/index.html"),
-        terms: resolve(import.meta.dirname, "terms/index.html"),
-      },
-    },
-  },
+  preview: { port: 4322 },
 });

@@ -1,0 +1,187 @@
+/* What Reco does: premium tiles with small looping stories.
+   Default styles are the finished state; [data-play] runs the 10s loop. */
+
+.bx-tile {
+  display: flex;
+  flex-direction: column;
+  padding: 8px;
+  border-radius: 32px;
+  background: #fff;
+  box-shadow: 0 0 0 1px rgb(31 29 26 / 0.05), 0 1px 2px rgb(31 29 26 / 0.04), 0 24px 48px -32px rgb(60 50 120 / 0.18);
+}
+
+/* Each tile's visual sits on a piece of the brand sky */
+.bx-stage {
+  position: relative;
+  height: 280px;
+  overflow: hidden;
+  border-radius: 25px;
+  background: #f4f0fb;
+}
+.bx-stage::before {
+  content: "";
+  position: absolute;
+  inset: -20%;
+  filter: blur(18px);
+}
+.bx-stage[data-tone="warm"]::before {
+  background:
+    radial-gradient(45% 55% at 70% 0%, rgb(255 222 192 / 0.95), transparent 70%),
+    radial-gradient(40% 60% at 0% 60%, rgb(176 226 242 / 0.7), transparent 70%),
+    radial-gradient(50% 60% at 100% 100%, rgb(184 168 255 / 0.7), transparent 70%);
+}
+.bx-stage[data-tone="cyan"]::before {
+  background:
+    radial-gradient(50% 60% at 0% 20%, rgb(176 226 242 / 0.95), transparent 70%),
+    radial-gradient(45% 55% at 90% 10%, rgb(255 226 200 / 0.7), transparent 70%),
+    radial-gradient(50% 60% at 80% 100%, rgb(184 168 255 / 0.65), transparent 70%);
+}
+.bx-stage[data-tone="violet"]::before {
+  background:
+    radial-gradient(55% 60% at 100% 80%, rgb(170 150 255 / 0.85), transparent 70%),
+    radial-gradient(45% 50% at 20% 0%, rgb(255 226 200 / 0.75), transparent 70%),
+    radial-gradient(40% 55% at 0% 90%, rgb(176 226 242 / 0.6), transparent 70%);
+}
+/* The story's floor fades into the tile, so cards run off softly */
+.bx-stage::after {
+  content: "";
+  position: absolute;
+  inset: auto 0 0;
+  height: 56px;
+  background: linear-gradient(transparent, rgb(255 255 255 / 0.55));
+  pointer-events: none;
+}
+.bx-cycle {
+  position: absolute;
+  inset: 0;
+}
+
+.bx-card {
+  border-radius: 16px;
+  background: #fff;
+  box-shadow: 0 0 0 1px rgb(31 29 26 / 0.05), 0 1px 2px rgb(31 29 26 / 0.05), 0 14px 32px -14px rgb(60 50 120 / 0.28);
+}
+
+/* A button that confirms on itself: label and done state share one cell */
+.bx-btn {
+  display: inline-grid;
+  place-items: center;
+  height: 36px;
+  padding: 0 16px;
+  border-radius: 11px;
+  background: #2f8a55;
+  color: #fff;
+  font-size: 14px;
+  font-weight: 500;
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.16), 0 1px 2px rgb(20 18 15 / 0.2);
+}
+.bx-btn > span {
+  grid-area: 1 / 1;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+.bx-btn__ready { opacity: 0; }
+.bx-btn__done { opacity: 1; }
+
+.bx-stamp {
+  display: inline-block;
+  padding: 4px 10px;
+  border-radius: 8px;
+  border: 1.5px solid #2f8a55;
+  color: #2f8a55;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  rotate: -8deg;
+}
+
+/* ---- Motion: one 10s loop, steps at fixed points of it ---- */
+[data-play] .bx-cycle { animation: bx-cycle 10s ease-in-out infinite both; }
+[data-play] .bx-s1 { animation: bx-s1 10s cubic-bezier(.22, 1, .36, 1) infinite both; }
+[data-play] .bx-s2 { animation: bx-s2 10s cubic-bezier(.22, 1, .36, 1) infinite both; }
+[data-play] .bx-s3 { animation: bx-s3 10s cubic-bezier(.22, 1, .36, 1) infinite both; }
+[data-play] .bx-s4 { animation: bx-s4 10s cubic-bezier(.22, 1, .36, 1) infinite both; }
+[data-play] .bx-s5 { animation: bx-s5 10s cubic-bezier(.22, 1, .36, 1) infinite both; }
+[data-play] .bx-s6 { animation: bx-s6 10s cubic-bezier(.22, 1, .36, 1) infinite both; }
+[data-play] .bx-type { display: inline-block; animation-duration: 10s; animation-iteration-count: infinite; animation-fill-mode: both; animation-timing-function: linear; }
+[data-play] .bx-t2 { animation-name: bx-t2; }
+[data-play] .bx-t3 { animation-name: bx-t3; }
+[data-play] .bx-t4 { animation-name: bx-t4; }
+[data-play] .bx-t5 { animation-name: bx-t5; }
+[data-play] .bx-btn { animation: bx-btn 10s ease infinite both; }
+[data-play] .bx-btn__ready { animation: bx-ready 10s ease infinite both; }
+[data-play] .bx-btn__done { animation: bx-done 10s ease infinite both; }
+[data-play] .bx-stamp { animation: bx-stamp 10s cubic-bezier(.34, 1.5, .64, 1) infinite both; }
+
+@keyframes bx-cycle { 0% { opacity: 0; } 3%, 92% { opacity: 1; } 100% { opacity: 0; } }
+@keyframes bx-s1 { 0%, 3% { opacity: 0; transform: translateY(10px); } 9%, 100% { opacity: 1; transform: none; } }
+@keyframes bx-s2 { 0%, 12% { opacity: 0; transform: translateY(10px); } 18%, 100% { opacity: 1; transform: none; } }
+@keyframes bx-s3 { 0%, 22% { opacity: 0; transform: translateY(10px); } 28%, 100% { opacity: 1; transform: none; } }
+@keyframes bx-s4 { 0%, 34% { opacity: 0; transform: translateY(10px); } 40%, 100% { opacity: 1; transform: none; } }
+@keyframes bx-s5 { 0%, 46% { opacity: 0; transform: translateY(10px); } 52%, 100% { opacity: 1; transform: none; } }
+@keyframes bx-s6 { 0%, 60% { opacity: 0; transform: translateY(10px); } 66%, 100% { opacity: 1; transform: none; } }
+
+/* Typing: each line is uncovered left to right */
+@keyframes bx-t2 { 0% { clip-path: inset(0 100% 0 0); } 10% { clip-path: inset(0 100% 0 0); animation-timing-function: steps(16, end); } 20%, 100% { clip-path: inset(0 0 0 0); } }
+@keyframes bx-t3 { 0% { clip-path: inset(0 100% 0 0); } 20% { clip-path: inset(0 100% 0 0); animation-timing-function: steps(16, end); } 32%, 100% { clip-path: inset(0 0 0 0); } }
+@keyframes bx-t4 { 0% { clip-path: inset(0 100% 0 0); } 32% { clip-path: inset(0 100% 0 0); animation-timing-function: steps(16, end); } 44%, 100% { clip-path: inset(0 0 0 0); } }
+@keyframes bx-t5 { 0% { clip-path: inset(0 100% 0 0); } 44% { clip-path: inset(0 100% 0 0); animation-timing-function: steps(16, end); } 52%, 100% { clip-path: inset(0 0 0 0); } }
+
+/* The button: ready, pressed, then done in green */
+@keyframes bx-btn {
+  0%, 56% { background: #2a2825; transform: none; }
+  59% { background: #2a2825; transform: scale(0.95); }
+  63%, 100% { background: #2f8a55; transform: none; }
+}
+@keyframes bx-ready { 0%, 59% { opacity: 1; } 63%, 100% { opacity: 0; } }
+@keyframes bx-done { 0%, 60% { opacity: 0; transform: translateY(4px); } 65%, 100% { opacity: 1; transform: none; } }
+@keyframes bx-stamp { 0%, 56% { opacity: 0; transform: scale(1.6); } 62%, 100% { opacity: 1; transform: none; } }
+
+@media (prefers-reduced-motion: reduce) {
+  [data-play] *, [data-play] .bx-cycle { animation: none !important; }
+}
+
+/* Form: a focus ring that moves field to field, a caret while typing, then
+   the submit button pressed and confirming */
+.bx-caret {
+  display: none;
+}
+[data-play] .bx-caret {
+  display: block;
+  width: 1.5px;
+  height: 15px;
+  margin-left: 1px;
+  border-radius: 1px;
+  background: var(--color-accent);
+  opacity: 0;
+}
+[data-play] .bx-c2 { animation: bx-c2 10s linear infinite both; }
+[data-play] .bx-c3 { animation: bx-c3 10s linear infinite both; }
+[data-play] .bx-c4 { animation: bx-c4 10s linear infinite both; }
+[data-play] .bx-f2 { animation: bx-f2 10s ease infinite both; }
+[data-play] .bx-f3 { animation: bx-f3 10s ease infinite both; }
+[data-play] .bx-f4 { animation: bx-f4 10s ease infinite both; }
+@keyframes bx-c2 { 0%, 9% { opacity: 0; } 10%, 22% { opacity: 1; } 23%, 100% { opacity: 0; } }
+@keyframes bx-c3 { 0%, 21% { opacity: 0; } 22%, 34% { opacity: 1; } 35%, 100% { opacity: 0; } }
+@keyframes bx-c4 { 0%, 33% { opacity: 0; } 34%, 46% { opacity: 1; } 47%, 100% { opacity: 0; } }
+@keyframes bx-f2 { 0%, 8% { background: rgb(240 237 231 / .7); box-shadow: none; } 10%, 21% { background: #fff; box-shadow: inset 0 0 0 1.5px rgb(80 72 229 / .5), 0 0 0 4px rgb(80 72 229 / .1); } 24%, 100% { background: rgb(240 237 231 / .7); box-shadow: none; } }
+@keyframes bx-f3 { 0%, 20% { background: rgb(240 237 231 / .7); box-shadow: none; } 22%, 33% { background: #fff; box-shadow: inset 0 0 0 1.5px rgb(80 72 229 / .5), 0 0 0 4px rgb(80 72 229 / .1); } 36%, 100% { background: rgb(240 237 231 / .7); box-shadow: none; } }
+@keyframes bx-f4 { 0%, 32% { background: rgb(240 237 231 / .7); box-shadow: none; } 34%, 45% { background: #fff; box-shadow: inset 0 0 0 1.5px rgb(80 72 229 / .5), 0 0 0 4px rgb(80 72 229 / .1); } 48%, 100% { background: rgb(240 237 231 / .7); box-shadow: none; } }
+.bx-submit { height: 34px; }
+
+/* Field typing reveals by width, so the caret rides at the end of the text */
+.bx-typew {
+  display: inline-block;
+  overflow: hidden;
+  white-space: nowrap;
+  vertical-align: bottom;
+}
+[data-play] .bx-w2 { animation: bx-w2 10s infinite both; }
+[data-play] .bx-w3 { animation: bx-w3 10s infinite both; }
+[data-play] .bx-w4 { animation: bx-w4 10s infinite both; }
+@keyframes bx-w2 { 0% { max-width: 0; } 10% { max-width: 0; animation-timing-function: steps(17, end); } 21%, 100% { max-width: var(--w); } }
+@keyframes bx-w3 { 0% { max-width: 0; } 22% { max-width: 0; animation-timing-function: steps(10, end); } 33%, 100% { max-width: var(--w); } }
+@keyframes bx-w4 { 0% { max-width: 0; } 34% { max-width: 0; animation-timing-function: steps(21, end); } 45%, 100% { max-width: var(--w); } }

@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "tsc -b && vite build",
+    "build": "tsc -b && vite build && vite build --ssr src/entry-server.tsx --outDir dist-server && node scripts/prerender.mjs",
     "typecheck": "tsc -b --noEmit",
     "preview": "vite preview",
     "waitlist": "node scripts/export-waitlist.mjs"
@@ -18,7 +18,8 @@
     "@upstash/redis": "^1.35.0",
     "lucide-react": "0.468.0",
     "react": "^19.3.1",
-    "react-dom": "^19.3.1"
+    "react-dom": "^19.3.1",
+    "simple-icons": "^16.38.0"
   },
   "devDependencies": {
     "@tailwindcss/vite": "^4.3.5",

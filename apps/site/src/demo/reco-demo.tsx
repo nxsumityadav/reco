@@ -65,7 +65,7 @@ async function script(a: Act<S>) {
   await a.wait(1400);
   a.mark("reply");
   a.put({ reply: true });
-  await a.move({ wide: { x: 980, y: 560 }, compact: { x: 340, y: 500 } });
+  await a.move({ wide: { x: 990, y: 470 }, compact: { x: 330, y: 490 } });
   await a.wait(3000);
 }
 
@@ -135,13 +135,13 @@ export default function RecoDemo() {
   return (
     <Stage
       width={1040}
-      height={600}
-      compact={{ below: 760, width: 358, height: 560 }}
+      height={500}
+      compact={{ below: 760, width: 358, height: 520 }}
       initial={initial}
       poster={poster}
       script={script}
       play="once"
-      cursor={{ at: { wide: { x: 980, y: 560 }, compact: { x: 340, y: 520 } } }}
+      cursor={{ at: { wide: { x: 990, y: 470 }, compact: { x: 330, y: 490 } } }}
       tokens={{
         "--ss-font": "'Inter Variable', ui-sans-serif, system-ui, sans-serif",
         "--ss-accent": "#5048e5",
@@ -173,6 +173,12 @@ export default function RecoDemo() {
               <div className="rd-thread">
                 {/* An earlier exchange, as placeholder: it is pushed up and
                     out as the case grows */}
+                <div className="rd-past">
+                  <Bar w={170} h={30} r={15} tone={1} className="rd-past__q" />
+                  <Bar w="72%" h={7} r={4} tone={2} />
+                  <Bar w="64%" h={7} r={4} tone={2} />
+                  <Bar w="38%" h={7} r={4} tone={2} />
+                </div>
                 <div className="rd-past">
                   <Bar w={210} h={30} r={15} tone={1} className="rd-past__q" />
                   <Bar w="78%" h={7} r={4} tone={2} />

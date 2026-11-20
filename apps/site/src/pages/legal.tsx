@@ -6,8 +6,8 @@ const Mail = () => <a href={`mailto:${SUPPORT_EMAIL}`}>{SUPPORT_EMAIL}</a>;
 
 function Legal({ title, children }: { title: string; children: ReactNode }) {
   return (
-    <article className="prose-reco mx-auto max-w-2xl px-5 pt-14 sm:px-8 sm:pt-20">
-      <h1 className="font-serif text-[40px] leading-tight font-semibold tracking-[-0.02em] sm:text-[48px]">{title}</h1>
+    <article className="prose-reco mx-auto max-w-2xl px-5 pt-[150px] sm:px-8 sm:pt-[180px]">
+      <h1 className="display text-[44px] sm:text-[56px]">{title}</h1>
       <p className="mt-3 text-[14px]">Last updated {UPDATED}</p>
       {children}
     </article>

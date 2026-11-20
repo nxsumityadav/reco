@@ -1,197 +1,149 @@
-import { useState } from "react";
+import { lazy, Suspense } from "react";
 import {
-  Invoice01Icon,
-  Key01Icon,
-  LaptopIcon,
-  Refresh01Icon,
-  RotateLeft01Icon,
-  Shield01Icon,
-  UserCheck01Icon,
+  ArrowRight01Icon,
 } from "@hugeicons/core-free-icons";
-import RecoDemo from "@/demo/reco-demo";
-import { DownloadForm, WaitlistForm } from "@/components/forms";
-import { Icon, type IconData } from "@/components/icon";
-import { SUPPORT_EMAIL } from "@/lib";
+import { Icon } from "@/components/icon";
+import { Bento } from "@/components/bento";
+import { PrivacySection } from "@/components/privacy";
+import { Announce, BrandMarquee, ClientOnly, Cta, Faqs, IndiaFlag, SectionHead, Sky } from "@/components/ui";
+import { UseCaseTabs } from "@/components/use-case-card";
+import "@/demo/demo.css";
 
-const STEPS: { icon: IconData; title: string; body: string }[] = [
-  {
-    icon: Invoice01Icon,
-    title: "Tell it what went wrong",
-    body: "Type it out, or drop in the invoice and a few photos. Reco works out the order, the warranty and what the brand owes you.",
-  },
-  {
-    icon: UserCheck01Icon,
-    title: "Approve what it sends",
-    body: "It drafts emails, posts on X and LinkedIn, and fills complaint forms. Nothing goes out until you say yes.",
-  },
-  {
-    icon: Refresh01Icon,
-    title: "It keeps at it",
-    body: "Reco watches for replies, follows up when a brand goes quiet, and prepares a National Consumer Helpline complaint if it comes to that.",
-  },
+const RecoDemo = lazy(() => import("@/demo/reco-demo"));
+
+export const HOME_STEPS = [
+  { title: "Tell Reco what went wrong", body: "A sentence is enough. Add the invoice or forward the order email." },
+  { title: "Approve what it sends", body: "Reco drafts the email, form or post. Nothing goes out until you say yes." },
+  { title: "It follows up until it's fixed", body: "It watches for replies, nudges, and escalates when brands go quiet." },
 ];
 
-const BRANDS: [string, string][] = [
-  ["flipkart", "Flipkart"],
-  ["amazon", "Amazon"],
-  ["myntra", "Myntra"],
-  ["croma", "Croma"],
-  ["swiggy", "Swiggy"],
-  ["zomato", "Zomato"],
-  ["jio", "Jio"],
-  ["nykaa", "Nykaa"],
-  ["tatacliq", "Tata CLiQ"],
-  ["blinkit", "Blinkit"],
-];
-
-const TRUST: { icon: IconData; title: string; body: string }[] = [
-  { icon: LaptopIcon, title: "Runs on your Mac", body: "Your cases, documents and history stay on your computer." },
+export const HOME_FAQS = [
   {
-    icon: Key01Icon,
-    title: "Your own AI",
-    body: "Use a Gemini, OpenAI, Anthropic or OpenRouter key, or start free with OpenCode. Keys are stored encrypted on your Mac.",
+    q: "What is Reco?",
+    a: "Reco is a personal AI agent for consumers in India. It gets brands to honour refunds, warranties, cancellations and compensation by writing emails, filling forms and following up for you, with your approval on every message.",
   },
-  { icon: Shield01Icon, title: "You stay in charge", body: "Choose how much it does alone. Out of the box, it asks before every message." },
+  {
+    q: "How does Reco get my money back?",
+    a: "It writes to the brand from your own email with the facts and rules that apply, follows up when they go quiet, escalates to the company's grievance officer, and prepares a National Consumer Helpline complaint if needed.",
+  },
+  {
+    q: "Is Reco free?",
+    a: "Yes, during early access. Reco uses your own AI key (a free Gemini key works), or OpenCode with no key at all.",
+  },
+  {
+    q: "Is my data safe with Reco?",
+    a: "Your cases stay on your Mac. Personal details like your phone and address are kept in a local vault and hidden from the AI. Keys are encrypted, and the code is open source.",
+  },
+  {
+    q: "Will Reco send anything without asking me?",
+    a: "No. By default every email, post and form waits for your approval. You can give it more freedom later if you want.",
+  },
+  {
+    q: "Does Reco work 24/7?",
+    a: "Reco checks for replies and sends follow-ups on schedule whenever your Mac is awake. Reco Cloud, coming later, keeps it working with the lid closed.",
+  },
+  {
+    q: "Which brands does Reco work with?",
+    a: "Any brand you can email or reach through a web form, including Flipkart, Amazon, Myntra, Swiggy, Zomato, IndiGo, Air India, Airtel, Jio and banks.",
+  },
+  { q: "Is Reco available on Windows or iPhone?", a: "Not yet. Reco is a Mac app for now." },
 ];
 
-function Demo() {
-  const [run, setRun] = useState(0);
+function Hero() {
   return (
-    <div className="mx-auto max-w-[1040px]">
-      <RecoDemo key={run} />
-      <div className="mt-3 flex justify-end">
-        <button
-          type="button"
-          onClick={() => setRun((n) => n + 1)}
-          className="inline-flex h-8 items-center gap-1.5 rounded-lg px-2.5 text-[13px] text-muted transition-colors hover:bg-sand hover:text-ink"
-        >
-          <Icon icon={RotateLeft01Icon} className="size-3.5" />
-          Replay
-        </button>
+    <section className="relative overflow-hidden pt-[76px]">
+      <Sky />
+      <div className="relative mx-auto grid max-w-5xl justify-items-center px-5 pt-12 text-center sm:px-8 sm:pt-16">
+        <Announce href="/use-cases" tag={<><IndiaFlag /> Made for India</>}>
+          Early access is open
+        </Announce>
+        <h1 className="display mt-7 max-w-4xl text-[42px] sm:text-[72px]">
+          <span className="block">Meet Reco,</span>
+          <span className="block text-balance">the agent that gets your money back</span>
+        </h1>
+        <p className="mt-5 max-w-lg text-[17px] leading-relaxed text-balance text-ink-soft sm:text-[19px]">
+          Refunds, warranties and cancellations, chased for you 24/7.
+        </p>
+        <div className="mt-8 flex flex-wrap justify-center gap-3">
+          <a href="#waitlist" className="btn btn-dark">
+            Join the waitlist
+          </a>
+          <a href="/use-cases" className="btn btn-light">
+            See use cases
+          </a>
+        </div>
       </div>
-    </div>
+
+      {/* The app, rising out of the sky and cut by the section's foot */}
+      <div className="relative mx-auto mt-12 max-w-[1040px] px-3 sm:mt-14 sm:px-6">
+        <div className="demo-slot">
+          <div className="demo-slot__box">
+          <ClientOnly>
+            <Suspense fallback={null}>
+              <RecoDemo />
+            </Suspense>
+          </ClientOnly>
+          </div>
+        </div>
+      </div>
+    </section>
+  );
+}
+
+function Features() {
+  return (
+    <section id="features" className="mx-auto max-w-6xl px-5 pt-28 sm:px-8">
+      <SectionHead center eyebrow="What Reco does" title="Everything you'd do, done for you" />
+      <Bento />
+    </section>
+  );
+}
+
+function HowItWorks() {
+  return (
+    <section id="how" className="mx-auto max-w-6xl px-5 pt-28 sm:px-8">
+      <SectionHead center eyebrow="How it works" title="Three steps. One of them is yours" />
+      <ol className="mt-16 grid gap-12 sm:grid-cols-3 sm:gap-8">
+        {HOME_STEPS.map((s, i) => (
+          <li key={s.title} className="grid content-start justify-items-center gap-4 text-center">
+            <span className="font-serif text-[56px] leading-none font-semibold text-accent/25">{i + 1}</span>
+            <h3 className="text-[19px] font-semibold tracking-[-0.01em]">{s.title}</h3>
+            <p className="max-w-xs text-[15px] leading-relaxed text-ink-soft">{s.body}</p>
+          </li>
+        ))}
+      </ol>
+    </section>
+  );
+}
+
+function UseCases() {
+  return (
+    <section className="mx-auto max-w-6xl px-5 pt-28 sm:px-8">
+      <SectionHead center eyebrow="Use cases" title="One agent for every “please refund me”" />
+      <div className="mt-12">
+        <UseCaseTabs />
+      </div>
+      <div className="mt-10 flex justify-center">
+        <a href="/use-cases" className="btn btn-light btn-sm">
+          All use cases
+          <Icon icon={ArrowRight01Icon} className="size-4" />
+        </a>
+      </div>
+    </section>
   );
 }
 
 export function Home() {
   return (
     <>
-      {/* Hero */}
-      <section className="mx-auto max-w-6xl px-5 pt-14 pb-12 sm:px-8 sm:pt-24 sm:pb-16">
-        <h1 className="max-w-3xl font-serif text-[42px] leading-[1.06] font-semibold tracking-[-0.02em] text-balance sm:text-[64px]">
-          Make brands keep their promises.
-        </h1>
-        <p className="mt-6 max-w-2xl text-[17px] leading-relaxed text-pretty text-ink-soft sm:text-[19px]">
-          Reco is a Mac app that fights your warranty, refund and cancellation cases with Flipkart, Amazon and the rest. It writes
-          the emails, follows up and escalates. You approve every word before it goes.
-        </p>
-        <div className="mt-9">
-          <WaitlistForm />
-          <p className="mt-3 text-[13px] text-muted">Mac only for now. People on the list get invites first.</p>
-        </div>
-      </section>
-
-      <section aria-label="Reco in use" className="px-4 sm:px-8">
-        <Demo />
-      </section>
-
-      {/* How it works */}
-      <section id="how" className="mx-auto max-w-6xl px-5 pt-28 sm:px-8">
-        <h2 className="font-serif text-[32px] font-semibold tracking-[-0.015em] sm:text-[40px]">How it works</h2>
-        <ol className="mt-12 grid gap-12 sm:grid-cols-3 sm:gap-10">
-          {STEPS.map((s, i) => (
-            <li key={s.title} className="grid content-start gap-4">
-              <span className="inline-flex size-11 items-center justify-center rounded-2xl bg-sand text-ink">
-                <Icon icon={s.icon} className="size-[22px]" />
-              </span>
-              <h3 className="text-[17px] font-semibold">
-                <span className="text-muted">{i + 1}.</span> {s.title}
-              </h3>
-              <p className="text-[15px] leading-relaxed text-ink-soft">{s.body}</p>
-            </li>
-          ))}
-        </ol>
-
-        <div className="mt-24">
-          <p className="text-[15px] text-ink-soft">For the brands that keep you waiting</p>
-          <ul className="mt-6 grid grid-cols-5 gap-2.5 sm:gap-3 lg:grid-cols-10">
-            {BRANDS.map(([id, name]) => (
-              <li key={id} className="flex aspect-square items-center justify-center rounded-2xl bg-sand">
-                <img
-                  src={`/logos/${id}.png`}
-                  alt={name}
-                  title={name}
-                  width={32}
-                  height={32}
-                  loading="lazy"
-                  className="size-7 rounded-lg sm:size-8 opacity-80 grayscale transition hover:opacity-100 hover:grayscale-0"
-                />
-              </li>
-            ))}
-          </ul>
-        </div>
-      </section>
-
-      {/* Trust */}
-      <section className="mx-auto max-w-6xl px-5 pt-28 sm:px-8">
-        <h2 className="font-serif text-[32px] font-semibold tracking-[-0.015em] sm:text-[40px]">Yours, on your Mac</h2>
-        <div className="mt-12 grid gap-10 sm:grid-cols-3">
-          {TRUST.map((t) => (
-            <div key={t.title} className="grid content-start gap-3">
-              <Icon icon={t.icon} className="size-[22px] text-accent" />
-              <h3 className="text-[17px] font-semibold">{t.title}</h3>
-              <p className="text-[15px] leading-relaxed text-ink-soft">{t.body}</p>
-            </div>
-          ))}
-        </div>
-      </section>
-
-      {/* Waitlist and download */}
-      <section className="mx-auto grid max-w-6xl gap-4 px-5 pt-28 sm:px-8 lg:grid-cols-2">
-        <div id="waitlist" className="grid content-start gap-4 rounded-[28px] bg-sand p-7 sm:p-10">
-          <h2 className="font-serif text-[28px] font-semibold tracking-[-0.015em] sm:text-[32px]">Get early access</h2>
-          <p className="max-w-md text-[15px] leading-relaxed text-ink-soft">
-            We're letting people in a few at a time. Leave your email and we'll send you an invite.
-          </p>
-          <div className="mt-3">
-            <WaitlistForm />
-          </div>
-        </div>
-        <div id="download" className="grid content-start gap-4 rounded-[28px] bg-sand p-7 sm:p-10">
-          <h2 className="font-serif text-[28px] font-semibold tracking-[-0.015em] sm:text-[32px]">Have an invite?</h2>
-          <p className="max-w-md text-[15px] leading-relaxed text-ink-soft">
-            Enter your code to download Reco for Mac. No code yet? Join the waitlist and we'll send one.
-          </p>
-          <div className="mt-3">
-            <DownloadForm />
-          </div>
-        </div>
-      </section>
-
-      {/* About */}
-      <section id="about" className="mx-auto max-w-6xl px-5 pt-28 sm:px-8">
-        <div className="max-w-2xl">
-          <h2 className="font-serif text-[32px] font-semibold tracking-[-0.015em] sm:text-[40px]">About</h2>
-          <div className="mt-8 grid gap-5 text-[16px] leading-relaxed text-ink-soft">
-            <p>
-              Getting a refund or a warranty repair in India often means weeks of chatbots, ticket numbers and emails nobody
-              answers. Most people give up and eat the loss. Reco is built so you don't have to.
-            </p>
-            <p>
-              It's an independent project, made in India and built in the open. It knows how the big shopping, food delivery
-              and telecom brands handle complaints, and where to escalate when they don't. Reco Cloud, which keeps working when
-              your laptop is closed, comes later.
-            </p>
-            <p>
-              Questions, ideas, or a case you'd like help with? Write to{" "}
-              <a href={`mailto:${SUPPORT_EMAIL}`} className="text-accent underline-offset-4 hover:underline">
-                {SUPPORT_EMAIL}
-              </a>
-              .
-            </p>
-          </div>
-        </div>
-      </section>
+      <Hero />
+      <BrandMarquee />
+      <Features />
+      <HowItWorks />
+      <UseCases />
+      <PrivacySection />
+      <Faqs items={HOME_FAQS} />
+      <Cta />
     </>
   );
 }

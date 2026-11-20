@@ -1,4 +1,4 @@
-export const SUPPORT_EMAIL = "wrk.sumit@gmail.com";
+export { SUPPORT_EMAIL } from "@/seo";
 
 export type FormState = { status: "idle" | "busy" | "done" | "error"; message?: string };
 
