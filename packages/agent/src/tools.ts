@@ -62,7 +62,7 @@ export function builtInTools(s: RunScope): GuardedTool[] {
         {
           name: "memory_write",
           description:
-            "Create or replace one memory file. Keep files short. Paths: profile.md, preferences.md, brands/<brand>.md, cases/<case>.md. Also update MEMORY.md so it links every file.",
+            "Create or replace one memory file. Keep files short. Paths: profile.md, preferences.md, playbook.md (lessons across brands), brands/<brand>.md (what works with that brand), cases/<case>.md. Also update MEMORY.md so it links every file.",
           schema: z.object({
             path: z.string().regex(/^(MEMORY\.md|[a-z0-9][a-z0-9_\-/]*\.md)$/, "lowercase path ending in .md"),
             content: z.string().max(4000),
