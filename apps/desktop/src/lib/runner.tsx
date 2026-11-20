@@ -57,7 +57,9 @@ export type Row = { id: string; at: string } & (
       title: string;
       plan?: string;
       steps?: string[];
-      progress?: ("todo" | "doing" | "done" | "skipped")[];
+      progress?: ("todo" | "doing" | "done" | "skipped" | "yours")[];
+      /** Stopped at the user's word ("stop", "I'll do this myself") until they write again. */
+      held?: string;
       note?: string;
       status: "pending" | "approved" | "changes";
     }

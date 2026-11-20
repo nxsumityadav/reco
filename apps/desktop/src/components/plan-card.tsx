@@ -1,4 +1,4 @@
-import { ArrowRight01Icon, Cancel01Icon, PencilEdit02Icon, Tick02Icon } from "@hugeicons/core-free-icons";
+import { ArrowRight01Icon, Cancel01Icon, PencilEdit02Icon, Tick02Icon, UserIcon } from "@hugeicons/core-free-icons";
 import { useMemo, useState } from "react";
 import { toast } from "sonner";
 import { DocEditor } from "@/components/doc-editor";
@@ -18,6 +18,7 @@ const planText = (row: Plan) => row.plan ?? (row.steps ?? []).map((s, i) => `${i
 const statusText = (row: Plan) => {
   if (row.status === "changes") return "Plan · changes asked";
   if (row.status !== "approved") return "Plan";
+  if (row.held) return "Plan · on hold";
   const total = row.steps?.length ?? 0;
   const done = row.progress?.filter((p) => p === "done" || p === "skipped").length ?? 0;
   return total && done === total ? "Plan · done" : "Plan · in progress";
@@ -39,13 +40,20 @@ function Steps({ row }: { row: Plan }) {
                   <span className="inline-flex size-[18px] items-center justify-center rounded-full bg-success text-white animate-in zoom-in-50 duration-200">
                     <Icon icon={Tick02Icon} className="size-3" strokeWidth={2.6} />
                   </span>
+                ) : p === "yours" ? (
+                  <span className="inline-flex size-[18px] items-center justify-center rounded-full bg-primary/15 text-primary">
+                    <Icon icon={UserIcon} className="size-3" strokeWidth={2.4} />
+                  </span>
                 ) : p === "doing" ? (
-                  <SparkSpinner />
+                  <SparkSpinner active={!row.held} />
                 ) : (
                   <span className={cn("size-[15px] rounded-full", p === "skipped" ? "bg-muted-foreground/25" : "shadow-[inset_0_0_0_1.5px_color-mix(in_oklch,var(--foreground)_25%,transparent)]")} />
                 )}
               </span>
-              <span className={cn(p === "done" && "text-muted-foreground", p === "skipped" && "text-muted-foreground line-through", p === "doing" && cn("font-medium", shimmerText))}>{s}</span>
+              <span className={cn(p === "done" && "text-muted-foreground", p === "skipped" && "text-muted-foreground line-through", p === "doing" && cn("font-medium", !row.held && shimmerText))}>
+                {s}
+                {p === "yours" && <span className="ml-1.5 text-[12px] text-muted-foreground">· You're doing this</span>}
+              </span>
             </li>
           );
         })}

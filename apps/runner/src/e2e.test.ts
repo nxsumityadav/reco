@@ -59,6 +59,27 @@ const script = [
     ],
   },
   { content: "Both steps are done. Can you confirm the refund reached you?" },
+  { content: "Still waiting on Swiggy." },
+  // A fifth case: the user says they'll send the email themselves, so the plan stops.
+  {
+    tool_calls: [
+      {
+        id: "p2",
+        type: "function",
+        function: {
+          name: "propose_plan",
+          arguments: JSON.stringify({ title: "Refund the Pro plan", plan: "## Goal\nRefund ₹999.", steps: ["Email support", "Escalate to grievance officer"] }),
+        },
+      },
+    ],
+  },
+  {
+    tool_calls: [
+      { id: "h1", type: "function", function: { name: "plan_step", arguments: JSON.stringify({ step: 1, status: "yours" }) } },
+      { id: "h2", type: "function", function: { name: "plan_hold", arguments: JSON.stringify({ reason: "You're sending the email yourself" }) } },
+    ],
+  },
+  { content: "Okay, I'll wait until you tell me how it went." },
 ];
 
 function chatReply(i: number) {
@@ -323,4 +344,28 @@ test("a plan is approved, worked through step by step, and every run sees its pr
   const brief = JSON.stringify(seen[seen.length - 1]);
   assert.match(brief, /Active plan \(approved\): Get a refund for the double charge/);
   assert.match(brief, /1\. \[done\] Email Swiggy support/);
+});
+
+test("when the user takes over a step, the plan goes on hold and nothing keeps running", async () => {
+  const created = await api("/cases", { method: "POST", body: JSON.stringify({ text: "Refund my ₹999 Pro plan" }) });
+  const id = created.id as string;
+  const proposed = await until(
+    () => api(`/cases/${id}`),
+    (v) => v.thread.some((r: { type: string; status: string }) => r.type === "plan" && r.status === "pending") && !v.case.running,
+  );
+  const plan = proposed.thread.find((r: { type: string }) => r.type === "plan");
+  await api(`/cases/${id}/rows/${plan.id}/plan`, { method: "POST", body: JSON.stringify({ approved: true }) });
+  const held = await until(
+    () => api(`/cases/${id}`),
+    (v) => v.thread.some((r: { type: string; held?: string }) => r.type === "plan" && r.held) && v.thread.some((r: { type: string }) => r.type === "agent") && !v.case.running,
+  );
+  const after = held.thread.find((r: { type: string }) => r.type === "plan");
+  assert.equal(after.held, "You're sending the email yourself");
+  assert.equal(after.progress[0], "yours");
+  assert.equal(held.case.nextCheckAt, undefined, "no check-ins scheduled while on hold");
+  const agentRows = held.thread.filter((r: { type: string }) => r.type === "agent").length;
+  await new Promise((r) => setTimeout(r, 1500));
+  const later = await api(`/cases/${id}`);
+  assert.equal(later.thread.filter((r: { type: string }) => r.type === "agent").length, agentRows, "Reco stays quiet");
+  assert.equal(later.case.running, false);
 });

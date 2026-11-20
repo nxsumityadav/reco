@@ -49,6 +49,7 @@ const toolLabel: Record<string, { kind: string; label: string; detail?: (a: Reco
   brand_update: { kind: "cases", label: "Saved a brand contact", detail: (a) => `${a.name}: ${a.field}` },
   web_search: { kind: "search", label: "Searched the web", detail: (a) => String(a.query) },
   research: { kind: "search", label: "Researched in parallel", detail: (a) => `${(a.tasks as unknown[] | undefined)?.length ?? 0} helpers` },
+  plan_hold: { kind: "cases", label: "Put the plan on hold" },
   case_law_search: { kind: "search", label: "Searched case law", detail: (a) => String(a.query) },
   legal_verify: { kind: "search", label: "Checked a judgment", detail: (a) => String(a.case_name ?? hostOf(String(a.url))) },
   browser_open: { kind: "browser", label: "Opened a page", detail: (a) => hostOf(String(a.url)) },
@@ -290,14 +291,41 @@ export class Runner {
           // Only one step is "doing" at a time.
           if (status === "doing") progress.forEach((p, j) => p === "doing" && j !== i && (progress[j] = "todo"));
           progress[i] = status;
-          this.store.updateRow(caseId, plan.id, { progress } as Partial<ThreadRow>);
+          // Starting a step again means the user's hold is over.
+          this.store.updateRow(caseId, plan.id, { progress, ...(status === "doing" ? { held: undefined } : {}) } as Partial<ThreadRow>);
           this.emit({ type: "case", caseId });
           return `Step ${step} marked ${status}.`;
         },
         {
           name: "plan_step",
-          description: "Mark a step of the approved plan as doing, done or skipped (steps are numbered from 1).",
-          schema: z.object({ step: z.number().int().min(1).max(8), status: z.enum(["doing", "done", "skipped"]) }),
+          description:
+            "Mark a step of the approved plan (numbered from 1): doing, done, skipped, or yours (the user said they'll do it themselves).",
+          schema: z.object({ step: z.number().int().min(1).max(8), status: z.enum(["doing", "done", "skipped", "yours"]) }),
+        },
+      ),
+    };
+  }
+
+  /** Puts the approved plan on hold at the user's word; their next message lifts it. */
+  private planHoldTool(caseId: string): GuardedTool {
+    return {
+      effect: "draft",
+      tool: tool(
+        async ({ reason }) => {
+          const plan = lastApprovedPlan(this.store.thread(caseId));
+          if (!plan) return "There's no approved plan to hold.";
+          const progress = (plan.progress ?? []).map((p) => (p === "doing" ? ("todo" as const) : p));
+          this.store.updateRow(caseId, plan.id, { held: reason, progress } as Partial<ThreadRow>);
+          this.store.patchCase(caseId, { nextCheckAt: undefined });
+          this.stalls.delete(caseId);
+          this.emit({ type: "case", caseId });
+          return "The plan is on hold. Don't continue it or schedule check-ins until the user writes again.";
+        },
+        {
+          name: "plan_hold",
+          description:
+            "Stop working the approved plan because the user asked you to stop, wait, or said they'll handle things themselves. Nothing runs until they write again.",
+          schema: z.object({ reason: z.string().max(120).describe("Short, in the user's terms, e.g. 'You're sending the email yourself'") }),
         },
       ),
     };
@@ -346,7 +374,7 @@ export class Runner {
 
   private async tools(caseId: string, model?: ReturnType<typeof createModel>): Promise<GuardedTool[]> {
     const scope = { userId: LOCAL_USER, caseId, services: this.services(caseId), browser: { session: null } };
-    const list = [...builtInTools(scope), this.caseTool(caseId), this.planStepTool(caseId)];
+    const list = [...builtInTools(scope), this.caseTool(caseId), this.planStepTool(caseId), this.planHoldTool(caseId)];
     if (this.secrets.services.composio) {
       try {
         this.composio ??= await composioTools(this.secrets.services.composio, LOCAL_USER);
@@ -731,12 +759,15 @@ export class Runner {
       // An approved plan with steps left, no question pending and no check-in scheduled: carry on
       // shortly instead of stalling. Stops after 3 tries in a row without progress.
       if (!p && !followUp && now.status !== "resolved" && !now.nextCheckAt) {
-        const left = planLeft(this.store.thread(caseId));
+        const plan = lastApprovedPlan(this.store.thread(caseId));
+        const waitingOnUser = !!plan?.held || !!plan?.progress?.includes("yours");
+        const left = waitingOnUser ? null : planLeft(this.store.thread(caseId));
         if (left !== null && left > 0) {
           const prev = this.stalls.get(caseId);
           const tries = prev && prev.left === left ? prev.tries + 1 : 1;
           this.stalls.set(caseId, { left, tries });
-          if (tries <= 3) this.store.patchCase(caseId, { nextCheckAt: new Date(Date.now() + 2 * 60_000).toISOString() });
+          // Carry on once more if a run ended with steps left; if it made no progress, stop asking.
+          if (tries <= 1) this.store.patchCase(caseId, { nextCheckAt: new Date(Date.now() + 2 * 60_000).toISOString() });
         } else this.stalls.delete(caseId);
       }
       // A finished step (not waiting on the user): learn from it, in the background.
@@ -892,7 +923,7 @@ const lastApprovedPlan = (thread: ThreadRow[]) => [...thread].reverse().find((r)
 function planLeft(thread: ThreadRow[]) {
   const plan = lastApprovedPlan(thread);
   if (!plan?.steps?.length) return null;
-  return plan.steps.filter((_, i) => !["done", "skipped"].includes(plan.progress?.[i] ?? "todo")).length;
+  return plan.steps.filter((_, i) => !["done", "skipped", "yours"].includes(plan.progress?.[i] ?? "todo")).length;
 }
 
 /** The approved plan as the agent sees it at the start of every run. */
@@ -900,5 +931,5 @@ function activePlanText(thread: ThreadRow[]) {
   const plan = lastApprovedPlan(thread);
   if (!plan) return undefined;
   const steps = (plan.steps ?? []).map((s, i) => `${i + 1}. [${plan.progress?.[i] ?? "todo"}] ${s}`).join("\n");
-  return `Active plan (approved): ${plan.title}${steps ? `\nSteps:\n${steps}` : ""}${plan.plan ? `\n\n${plan.plan.slice(0, 3000)}` : ""}`;
+  return `Active plan (approved): ${plan.title}${plan.held ? `\nON HOLD at the user's word: ${plan.held}. Their newest message decides what happens next.` : ""}${steps ? `\nSteps:\n${steps}` : ""}${plan.plan ? `\n\n${plan.plan.slice(0, 3000)}` : ""}`;
 }

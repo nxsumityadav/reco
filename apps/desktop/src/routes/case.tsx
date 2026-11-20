@@ -1,4 +1,5 @@
 import {
+  UserIcon,
   ArrowDown01Icon,
   Copy01Icon,
   Delete02Icon,
@@ -599,7 +600,9 @@ function ActivePlan({ row, working }: { row: Extract<Row, { type: "plan" }>; wor
   const status = (i: number) => row.progress?.[i] ?? "todo";
   const doing = steps.findIndex((_, i) => status(i) === "doing");
   const current = doing >= 0 ? doing : steps.findIndex((_, i) => status(i) === "todo");
-  const shimmer = shimmerText;
+  // Only moves while Reco is actually working; on hold or waiting, everything holds still.
+  const live = working && !row.held;
+  const shimmer = live ? shimmerText : "text-foreground";
   const mark = (i: number) => {
     const p = status(i);
     if (p === "done" || p === "skipped")
@@ -608,12 +611,19 @@ function ActivePlan({ row, working }: { row: Extract<Row, { type: "plan" }>; wor
           <Icon icon={Tick02Icon} className="size-2.5" strokeWidth={3} />
         </span>
       );
-    if (i === current) return <SparkSpinner active={working} />;
+    if (p === "yours")
+      return (
+        <span className="inline-flex size-4 items-center justify-center rounded-full bg-primary/15 text-primary">
+          <Icon icon={UserIcon} className="size-2.5" strokeWidth={2.4} />
+        </span>
+      );
+    if (i === current) return <SparkSpinner active={live} />;
     return <span className="size-3.5 rounded-full shadow-[inset_0_0_0_1.5px_color-mix(in_oklch,var(--foreground)_22%,transparent)]" />;
   };
   const label = (i: number) => {
     const p = status(i);
     if (p === "done" || p === "skipped") return "text-foreground/80";
+    if (p === "yours") return "text-foreground/80";
     if (i === current) return cn("font-medium", shimmer);
     return "text-muted-foreground/60";
   };
@@ -627,6 +637,7 @@ function ActivePlan({ row, working }: { row: Extract<Row, { type: "plan" }>; wor
             <li key={i} className="flex items-center gap-2.5 text-[12.5px]">
               <span className="inline-flex size-4 flex-none items-center justify-center">{mark(i)}</span>
               <span className={cn("min-w-0 flex-1 truncate", label(i))}>{s}</span>
+              {status(i) === "yours" && <span className="flex-none text-[11px] text-muted-foreground">You</span>}
               {i === steps.length - 1 && <Icon icon={ArrowUp01Icon} className="size-3.5 flex-none rotate-180 text-muted-foreground" />}
             </li>
           ))}
@@ -635,6 +646,13 @@ function ActivePlan({ row, working }: { row: Extract<Row, { type: "plan" }>; wor
         <span className="flex items-center gap-2.5">
           <span className="inline-flex size-4 flex-none items-center justify-center">{current >= 0 ? mark(current) : <SparkSpinner active={false} />}</span>
           <span className={cn("min-w-0 flex-1 truncate text-[12.5px]", current >= 0 ? label(current) : "font-medium")}>{current >= 0 ? steps[current] : row.title}</span>
+          {row.held ? (
+            <span title={row.held} className="flex-none rounded-full bg-secondary px-2 py-0.5 text-[11px] text-muted-foreground">
+              On hold
+            </span>
+          ) : (
+            !working && current >= 0 && <span className="flex-none text-[11px] text-muted-foreground">Paused</span>
+          )}
           <Icon icon={ArrowUp01Icon} className="size-3.5 flex-none text-muted-foreground" />
         </span>
       )}

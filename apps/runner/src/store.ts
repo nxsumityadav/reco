@@ -97,7 +97,9 @@ export type ThreadRow = { id: string; at: string } & (
       plan?: string;
       steps?: string[];
       /** Per step, as Reco works through an approved plan. */
-      progress?: ("todo" | "doing" | "done" | "skipped")[];
+      progress?: ("todo" | "doing" | "done" | "skipped" | "yours")[];
+      /** Stopped at the user's word ("stop", "I'll do this myself") until they write again. */
+      held?: string;
       note?: string;
       status: "pending" | "approved" | "changes";
     }
