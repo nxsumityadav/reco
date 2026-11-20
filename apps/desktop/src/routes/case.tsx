@@ -511,7 +511,8 @@ function withCitationLinks(text: string) {
         if (!m || m.index === undefined) return out + rest;
         const before = rest.slice(0, m.index);
         const n = m[1];
-        const cut = Math.max(before.lastIndexOf(". "), before.lastIndexOf(", "), before.lastIndexOf(": "));
+        // The claim is the sentence the citation ends (or the text since the previous citation).
+        const cut = Math.max(before.lastIndexOf(". "), before.lastIndexOf("! "), before.lastIndexOf("? "), before.lastIndexOf("; "));
         const lead = cut >= 0 ? before.slice(0, cut + 2) : before.match(/^\s*(?:[-*]|\d+[.)])\s+/)?.[0] ?? "";
         const claim = before.slice(lead.length).trimEnd();
         const plain = claim && !/[*_`\[\]]/.test(claim);
@@ -557,11 +558,26 @@ function MessageFooter({ text, sources, at }: { text: string; sources?: Source[]
 }
 
 function Citation({ n, source, onHover, onOpen }: { n: number; source?: Source; onHover: (on: boolean) => void; onOpen: () => void }) {
+  // Opens on hover only and stays while the pointer is on the number or the card. Focus doesn't
+  // open it, so clicking (which focuses the button) never leaves it stuck open.
+  const [open, setOpen] = useState(false);
+  const set = (o: boolean) => {
+    setOpen(o);
+    onHover(o);
+  };
+  const go = () => {
+    set(false);
+    onOpen();
+  };
   const marker = (
     <button
       type="button"
-      onClick={onOpen}
-      className="mx-0.5 inline-flex size-[17px] -translate-y-[2px] items-center justify-center rounded-[5px] bg-secondary align-middle font-sans text-[10px] font-semibold text-muted-foreground transition-colors hover:bg-primary hover:text-primary-foreground data-[state=open]:bg-primary data-[state=open]:text-primary-foreground"
+      onClick={go}
+      onFocus={(e) => e.preventDefault()}
+      className={cn(
+        "mx-0.5 inline-flex size-[17px] -translate-y-[2px] items-center justify-center rounded-[5px] bg-secondary align-middle font-sans text-[10px] font-semibold text-muted-foreground transition-colors hover:bg-primary hover:text-primary-foreground",
+        open && "bg-primary text-primary-foreground",
+      )}
       aria-label={`Source ${n}${source ? `: ${source.title}` : ""}`}
     >
       {n}
@@ -569,16 +585,18 @@ function Citation({ n, source, onHover, onOpen }: { n: number; source?: Source; 
   );
   if (!source) return marker;
   return (
-    <HoverCard openDelay={120} closeDelay={80} onOpenChange={onHover}>
+    <HoverCard open={open} onOpenChange={set} openDelay={120} closeDelay={150}>
       <HoverCardTrigger asChild>{marker}</HoverCardTrigger>
-      <HoverCardContent side="top" align="start" className="w-80 font-sans">
+      <HoverCardContent side="top" align="start" className="w-80 font-sans" onFocusOutside={(e) => e.preventDefault()}>
         <div className="flex items-center gap-2">
-          <span className="inline-flex size-5 items-center justify-center rounded-[5px] bg-secondary text-[10px] font-semibold tabular-nums">{n}</span>
-          <span className="min-w-0 flex-1 truncate text-[13px] font-medium">{source.title}</span>
+          <span className="inline-flex size-5 flex-none items-center justify-center rounded-[5px] bg-secondary text-[10px] font-semibold tabular-nums">{n}</span>
+          <span className="min-w-0 flex-1 truncate text-[13px] font-medium" title={source.title}>
+            {source.title}
+          </span>
         </div>
         {source.url && <div className="mt-0.5 truncate pl-7 text-[11px] text-muted-foreground">{source.url}</div>}
-        {source.excerpt && <p className="mt-2.5 text-[13px] leading-relaxed text-muted-foreground">{source.excerpt}</p>}
-        <button type="button" onClick={onOpen} className="mt-3 text-[12px] font-medium text-primary hover:underline">
+        {source.excerpt && <p className="mt-2.5 text-[13px] leading-relaxed text-muted-foreground">“{source.excerpt}”</p>}
+        <button type="button" onClick={go} className="mt-3 text-[12px] font-medium text-primary hover:underline">
           Open source
         </button>
       </HoverCardContent>

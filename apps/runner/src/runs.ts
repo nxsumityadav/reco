@@ -1,4 +1,5 @@
 import { join } from "node:path";
+import { splitSources } from "./sources";
 import { AIMessage, type BaseMessage } from "@langchain/core/messages";
 import { tool, type StructuredToolInterface } from "@langchain/core/tools";
 import { Command } from "@langchain/langgraph";
@@ -71,26 +72,6 @@ function textOf(m: BaseMessage): string {
 }
 
 /** Split "…body…\n\nSources:\n1. Invoice.pdf\n2. https://…" into text and sources. */
-function splitSources(text: string): { text: string; sources?: Source[] } {
-  const m = text.match(/\n\s*\**sources?\**:?\s*\n([\s\S]+)$/i);
-  if (!m) return { text: text.trim() };
-  const sources = m[1]
-    .split("\n")
-    .map((l) => l.replace(/^\s*(?:[-*]|\[?\d+\]?[.)]?)\s*/, "").trim())
-    .filter(Boolean)
-    .map((l) => {
-      const url = l.match(/https?:\/\/\S+/)?.[0]?.replace(/[).,]+$/, "");
-      const quote = l.match(/[“"]([^”"]{4,})[”"]/)?.[1];
-      const title = l
-        .replace(url ?? "", "")
-        .replace(/[“"][^”"]*[”"]/, "")
-        .replace(/[\s—–:-]+$/, "")
-        .trim();
-      return { title: title || url || l, url, excerpt: quote };
-    });
-  return { text: text.slice(0, m.index).trim(), sources };
-}
-
 const channelOf = (toolName: string): ThreadRow extends infer _ ? "email" | "x" | "linkedin" | "reddit" | "browser" | "other" : never => {
   if (toolName.startsWith("GMAIL")) return "email";
   if (toolName.startsWith("TWITTER")) return "x";
