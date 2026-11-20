@@ -232,7 +232,7 @@ test("vault: the browser gets the real phone number, the model only ever sees th
   assert.ok(!everything.includes("98765"), "the model never saw the number");
   assert.ok(!everything.includes("MG Road"), "or the address");
   assert.match(everything, /\{\{vault\.phone\}\}/);
-  assert.match(String(model.seen[0][0].content), /phone, address are stored encrypted/);
+  assert.match(String(model.seen[0][0].content), /Saved private details \(use placeholders\): phone, address/);
 });
 
 test("vault: a missing field fails safely instead of typing the placeholder", async () => {
@@ -326,4 +326,13 @@ test("loop guard: a new message from the user starts a fresh count", async () =>
   await g.invoke({ messages: [{ role: "user", content: "Any news?" }] } as never, cfg);
   const last = model.seen.at(-1)!.filter((m) => m instanceof ToolMessage).map((m) => String(m.content)).at(-1)!;
   assert.doesNotMatch(last, /Skipped/);
+});
+
+test("prompt caching: everything before 'This run' is identical across users, cases, days and modes", async () => {
+  const { systemPrompt } = await import("./prompt");
+  const a = systemPrompt({ today: "Fri Nov 20 2026", userName: "Sumit", mode: "ask", memoryIndex: "# Memory", memoryFiles: "", pastCases: "", caseBrief: "TV case", tools: ["web_search"], vaultFields: [] });
+  const b = systemPrompt({ today: "Sat Nov 21 2026", userName: "Ramu", mode: "auto", memoryIndex: "# Memory\n- x", memoryFiles: "y", pastCases: "z", caseBrief: "Gym case", tools: ["web_search", "case_files"], vaultFields: ["phone"] });
+  const stable = (p: string) => p.slice(0, p.indexOf("# This run"));
+  assert.equal(stable(a), stable(b));
+  assert.ok(stable(a).length > 8000, "the shared part is the bulk of the prompt");
 });

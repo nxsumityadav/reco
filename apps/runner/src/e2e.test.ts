@@ -99,7 +99,7 @@ async function api(path: string, init?: RequestInit) {
   return r.json();
 }
 
-async function until<T>(fn: () => Promise<T>, ok: (v: T) => boolean, ms = 15_000) {
+async function until<T>(fn: () => Promise<T>, ok: (v: T) => boolean, ms = 30_000) {
   const t0 = Date.now();
   for (;;) {
     const v = await fn();

@@ -5,12 +5,25 @@
 // It checks who's calling, refuses when today's ₹ allowance is spent, forwards to Sarvam with Reco's
 // key (which never leaves Supabase), streams the answer back, and records the tokens and ₹.
 //
+// Sarvam is paid, so every request passes hard limits first: the person's daily ₹ allowance, a
+// per-person and a service-wide requests-per-minute cap, and a service-wide ₹ cap per day. The
+// model is always Reco's (GLM 5.3 Flash: text and photos), whatever the app asks for, and answers
+// are capped in length.
+//
 // Secrets (supabase secrets set …): RECO_SARVAM_API_KEY, RECO_SARVAM_MODELS, RECO_FREE_MONTHLY_INR,
-// RECO_UNLIMITED_EMAILS. SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY are provided by Supabase.
+// RECO_UNLIMITED_EMAILS, and optionally RECO_USER_RPM, RECO_GLOBAL_RPM, RECO_GLOBAL_DAILY_INR,
+// RECO_MAX_OUTPUT_TOKENS, RECO_REASONING. SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY are provided.
 import { createClient } from "jsr:@supabase/supabase-js@2";
 
 const env = (k: string, d = "") => Deno.env.get(k) ?? d;
-const MODELS = env("RECO_SARVAM_MODELS", "glm5.3-flash,deepseekv4.1-flash-1017").split(",").map((m) => m.trim());
+const MODEL = env("RECO_SARVAM_MODELS", "glm5.3-flash").split(",")[0].trim() || "glm5.3-flash";
+const num = (k: string, d: number) => (Number.isFinite(Number(Deno.env.get(k))) && Deno.env.get(k) ? Number(Deno.env.get(k)) : d);
+const USER_RPM = num("RECO_USER_RPM", 20); // one person, requests a minute
+const GLOBAL_RPM = num("RECO_GLOBAL_RPM", 45); // everyone together; Sarvam allows 50 on pay-as-you-go
+const GLOBAL_DAILY_INR = num("RECO_GLOBAL_DAILY_INR", 300); // the most Reco Cloud may spend in a day
+const MAX_OUTPUT = num("RECO_MAX_OUTPUT_TOKENS", 4096);
+const REASONING = env("RECO_REASONING", "low"); // low | high | max
+const MAX_BODY = 1_500_000; // bytes: a long case with a couple of photos fits; a runaway context doesn't
 const DAILY_INR = Number(env("RECO_FREE_MONTHLY_INR", "100")) / 30;
 const UNLIMITED = env("RECO_UNLIMITED_EMAILS").split(",").map((e) => e.trim().toLowerCase()).filter(Boolean);
 
@@ -51,8 +64,21 @@ Deno.serve(async (req) => {
   const user = who.user;
   if (!user) return json({ error: { message: "Sign in to Reco to use Reco Cloud." } }, 401);
 
-  // Today's allowance.
+  const busy = (message: string) => json({ error: { message } }, 429);
   const unlimited = UNLIMITED.includes((user.email ?? "").toLowerCase());
+
+  // Speed limits: this person, then everyone together (kept under Sarvam's own limit).
+  const hit = async (bucket: string, limit: number) => (await admin.rpc("cloud_rate_hit", { p_bucket: bucket, p_limit: limit })).data !== false;
+  if (!unlimited && !(await hit(user.id, USER_RPM))) return busy("You're going a little fast for Reco Cloud. Reco will pick this up again in a minute.");
+  if (!(await hit("all", GLOBAL_RPM))) return busy("Reco Cloud is busy right now. Reco will try again in a minute.");
+
+  // The service-wide budget for today.
+  const { data: spentAll } = await admin.rpc("cloud_spent_today");
+  if (Number(spentAll ?? 0) >= GLOBAL_DAILY_INR) {
+    return busy("Reco Cloud has reached today's limit. It resets at midnight, or add your own key in Settings → Models.");
+  }
+
+  // This person's allowance for today.
   if (!unlimited) {
     const { data: row } = await admin.from("cloud_usage").select("inr").eq("user_id", user.id).eq("day", today()).maybeSingle();
     if ((row?.inr ?? 0) >= DAILY_INR) {
@@ -60,10 +86,22 @@ Deno.serve(async (req) => {
     }
   }
 
-  const body = await req.json();
-  const model = String(body.model ?? "");
-  if (!MODELS.includes(model)) return json({ error: { message: `Reco Cloud offers ${MODELS.join(", ")}.` } }, 400);
-  if (body.stream) body.stream_options = { ...(body.stream_options ?? {}), include_usage: true };
+  const raw = await req.text();
+  if (raw.length > MAX_BODY) return json({ error: { message: "This conversation is too long for one request. Reco will shorten it and try again." } }, 413);
+  let body: Record<string, unknown>;
+  try {
+    body = JSON.parse(raw);
+  } catch {
+    return json({ error: { message: "Bad request" } }, 400);
+  }
+  // Always Reco's model, a capped answer length and light reasoning, whatever the app sent.
+  const model = MODEL;
+  body.model = model;
+  body.max_tokens = Math.min(Number(body.max_tokens) || MAX_OUTPUT, MAX_OUTPUT);
+  delete body.max_completion_tokens;
+  if (REASONING) body.reasoning_effort = REASONING;
+  body.n = 1;
+  if (body.stream) body.stream_options = { ...((body.stream_options as object) ?? {}), include_usage: true };
 
   const key = env("RECO_SARVAM_API_KEY");
   const upstream = await fetch(`${sarvamBase(model)}/chat/completions`, {
@@ -75,6 +113,7 @@ Deno.serve(async (req) => {
   if (!body.stream || !upstream.body) {
     const data = await upstream.json();
     if (upstream.ok && data.usage) await record(user.id, model, data.usage);
+    if (upstream.status === 429) return busy("Reco Cloud is busy right now. Reco will try again in a minute.");
     return json(data, upstream.status);
   }
 

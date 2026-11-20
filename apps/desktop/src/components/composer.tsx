@@ -363,7 +363,8 @@ export function Composer({
           </TooltipTrigger>
           <TooltipContent>Attach invoice, photos or PDFs</TooltipContent>
         </Tooltip>
-        {onModel && <ModelPicker value={model} onChange={onModel} />}
+        {/* On Reco Cloud, Reco picks the model: no picker, no model names. */}
+        {onModel && state?.settings.modelsMode !== "cloud" && <ModelPicker value={model} onChange={onModel} />}
         <div className="ml-auto flex flex-none items-center gap-1">
           <ModePicker />
           {isTauri && (

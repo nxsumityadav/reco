@@ -562,12 +562,6 @@ export function AddProviderDialog({
 /** ₹100 a month per user, spent at each model's own price: about ₹3.33 a day. */
 const MONTHLY_INR = 100;
 const DAILY_INR = Math.round((MONTHLY_INR / 30) * 100) / 100;
-/** Reco's models, each shown with its maker's mark. */
-const RECO_MODELS = [
-  { name: "GLM 5.3 Flash", maker: "zai", label: "Z.ai", note: "Reads photos" },
-  { name: "DeepSeek V4.1 Flash", maker: "deepseek", note: "Long cases" },
-];
-
 const compact = (n: number) => (n >= 1_000_000 ? `${(n / 1_000_000).toFixed(1)}M` : n >= 1000 ? `${Math.round(n / 1000)}k` : String(n));
 
 /** Reco models: free within a daily allowance in rupees. Off: the providers below, on your own keys. */
@@ -605,15 +599,7 @@ function RecoModels() {
           <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-secondary">
             <div className={cn("h-full rounded-full transition-[width] duration-500", pct >= 90 ? "bg-destructive" : "bg-primary")} style={{ width: `${pct}%` }} />
           </div>
-          <div className="mt-3.5 grid gap-1 sm:grid-cols-2">
-            {RECO_MODELS.map((m) => (
-              <div key={m.name} className="flex items-center gap-2.5 rounded-inner px-1.5 py-1.5">
-                <BrandLogo id={m.maker} name={m.label} className="size-6 rounded-[7px]" />
-                <span className="truncate text-[13.5px]">{m.name}</span>
-                <span className="ml-auto flex-none text-[12px] text-muted-foreground">{m.note}</span>
-              </div>
-            ))}
-          </div>
+          <p className="mt-3 text-[12.5px] leading-relaxed text-muted-foreground">Reco picks the model for you. It reads text and photos, and it's tuned for Indian brands and languages.</p>
         </div>
       )}
     </div>
