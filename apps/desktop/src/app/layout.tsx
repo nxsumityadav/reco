@@ -285,46 +285,49 @@ function CaseLink({ c, actions }: { c: CaseRow; actions: ReturnType<typeof useCa
         >
           <BrandLogo name={c.brand || c.title} className={cn(c.status === "resolved" && "opacity-70")} />
           <span className="min-w-0 flex-1 truncate">{c.title}</span>
-          <span className="flex size-5 flex-none items-center justify-center group-hover/case:hidden group-has-[[data-state=open]]/case:hidden">
-            {c.paused ? (
-              <Icon icon={PauseIcon} className="size-3 text-muted-foreground" />
-            ) : c.status === "needs_you" ? (
-              <span className="size-1.5 rounded-full bg-primary" aria-label="Needs you" />
-            ) : c.running || c.status === "working" ? (
-              <StatusDot status="working" />
-            ) : null}
+          {/* One fixed slot: the status fades out and the menu button fades in, so nothing moves. */}
+          <span className="relative -mr-1 flex size-6 flex-none items-center justify-center">
+            <span className="flex items-center justify-center transition-opacity duration-150 group-hover/case:opacity-0 group-has-[[data-state=open]]/case:opacity-0">
+              {c.paused ? (
+                <Icon icon={PauseIcon} className="size-3 text-muted-foreground" />
+              ) : c.status === "needs_you" ? (
+                <span className="size-1.5 rounded-full bg-primary" aria-label="Needs you" />
+              ) : c.running || c.status === "working" ? (
+                <StatusDot status="working" />
+              ) : null}
+            </span>
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <button
+                  type="button"
+                  aria-label={`More for ${c.title}`}
+                  onClick={(e) => e.preventDefault()}
+                  className="absolute inset-0 inline-flex items-center justify-center rounded-md text-muted-foreground opacity-0 transition-opacity duration-150 group-hover/case:opacity-100 hover:bg-background/70 hover:text-foreground focus-visible:opacity-100 data-[state=open]:opacity-100"
+                >
+                  <Icon icon={MoreHorizontalIcon} className="size-4" />
+                </button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="start" side="right" className="w-52" onClick={(e) => e.stopPropagation()}>
+                <DropdownMenuItem onSelect={() => actions.startRename(c.id)}>
+                  <Icon icon={PencilEdit02Icon} />
+                  Rename
+                </DropdownMenuItem>
+                <DropdownMenuItem onSelect={() => void actions.togglePause(c)}>
+                  <Icon icon={c.paused ? PlayIcon : PauseIcon} />
+                  {c.paused ? "Resume" : "Pause"}
+                </DropdownMenuItem>
+                <DropdownMenuItem onSelect={() => void actions.toggleResolved(c)}>
+                  <Icon icon={Tick02Icon} />
+                  {c.status === "resolved" ? "Reopen" : "Mark as resolved"}
+                </DropdownMenuItem>
+                <DropdownMenuSeparator />
+                <DropdownMenuItem variant="destructive" onSelect={() => actions.askDelete(c)}>
+                  <Icon icon={Delete02Icon} />
+                  Delete
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
           </span>
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <button
-                type="button"
-                aria-label={`More for ${c.title}`}
-                onClick={(e) => e.preventDefault()}
-                className="-mr-1 hidden size-6 flex-none items-center justify-center rounded-md text-muted-foreground hover:bg-background/70 hover:text-foreground group-hover/case:inline-flex data-[state=open]:inline-flex"
-              >
-                <Icon icon={MoreHorizontalIcon} className="size-4" />
-              </button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="start" side="right" className="w-52" onClick={(e) => e.stopPropagation()}>
-              <DropdownMenuItem onSelect={() => actions.startRename(c.id)}>
-                <Icon icon={PencilEdit02Icon} />
-                Rename
-              </DropdownMenuItem>
-              <DropdownMenuItem onSelect={() => void actions.togglePause(c)}>
-                <Icon icon={c.paused ? PlayIcon : PauseIcon} />
-                {c.paused ? "Resume" : "Pause"}
-              </DropdownMenuItem>
-              <DropdownMenuItem onSelect={() => void actions.toggleResolved(c)}>
-                <Icon icon={Tick02Icon} />
-                {c.status === "resolved" ? "Reopen" : "Mark as resolved"}
-              </DropdownMenuItem>
-              <DropdownMenuSeparator />
-              <DropdownMenuItem variant="destructive" onSelect={() => actions.askDelete(c)}>
-                <Icon icon={Delete02Icon} />
-                Delete
-              </DropdownMenuItem>
-            </DropdownMenuContent>
-          </DropdownMenu>
         </NavLink>
       </ContextMenuTrigger>
       <ContextMenuContent className="w-52">

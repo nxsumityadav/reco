@@ -102,8 +102,8 @@ export function createServer(opts: { store: Store; runner: () => Runner; token: 
     return c.json({ ok: true });
   });
   app.post("/cases/:id/rows/:row/plan", async (c) => {
-    const { approved, steps, note } = await c.req.json<{ approved: boolean; steps?: string[]; note?: string }>();
-    opts.runner().plan(c.req.param("id"), c.req.param("row"), approved, steps, note);
+    const { approved, plan, note } = await c.req.json<{ approved: boolean; plan?: string; note?: string }>();
+    opts.runner().plan(c.req.param("id"), c.req.param("row"), approved, plan, note);
     return c.json({ ok: true });
   });
   app.post("/cases/:id/rows/:row/handback", (c) => {

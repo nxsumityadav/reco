@@ -80,7 +80,7 @@ export type ThreadRow = { id: string; at: string } & (
   | { type: "artifact"; fileId: string; name: string; caption?: string }
   | { type: "browser"; site: string; status: "live" | "paused" | "done"; steps: { label: string; done: boolean }[] }
   | { type: "handoff"; reason: string; status: "pending" | "done" }
-  | { type: "plan"; title: string; steps: string[]; note?: string; status: "pending" | "approved" | "changes" }
+  | { type: "plan"; title: string; plan?: string; steps?: string[]; note?: string; status: "pending" | "approved" | "changes" }
   | { type: "connect"; toolkit: string; reason: string; status: "pending" | "connected" | "skipped" }
   | { type: "notice"; tone: "info" | "error"; text: string }
 );

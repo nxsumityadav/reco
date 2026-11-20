@@ -422,15 +422,14 @@ export class Runner {
   }
 
   /** Approve the plan (optionally edited), or send it back with a note. */
-  plan(caseId: string, rowId: string, approved: boolean, steps?: string[], note?: string) {
+  plan(caseId: string, rowId: string, approved: boolean, edited?: string, note?: string) {
     const row = this.store.thread(caseId).find((r) => r.id === rowId);
     if (!row || row.type !== "plan" || row.status !== "pending") throw new Error("That plan was already decided");
     // What the user asked for shows in the conversation like any other message.
     if (!approved && note) this.store.push(caseId, { type: "user", text: note, fileIds: [] });
-    const clean = steps?.map((s) => s.trim()).filter(Boolean);
-    const edited = clean && JSON.stringify(clean) !== JSON.stringify(row.steps) ? clean : undefined;
-    this.store.updateRow(caseId, rowId, { status: approved ? "approved" : "changes", ...(edited ? { steps: edited } : {}), ...(note ? { note } : {}) } as Partial<ThreadRow>);
-    this.enqueue(caseId, { resume: { approved, args: { ...(edited ? { steps: edited } : {}), ...(note ? { note } : {}) } } });
+    const changed = edited?.trim() && edited.trim() !== (row.plan ?? "").trim() ? edited.trim() : undefined;
+    this.store.updateRow(caseId, rowId, { status: approved ? "approved" : "changes", ...(changed ? { plan: changed } : {}), ...(note ? { note } : {}) } as Partial<ThreadRow>);
+    this.enqueue(caseId, { resume: { approved, args: { ...(changed ? { plan: changed } : {}), ...(note ? { note } : {}) } } });
   }
 
   handBack(caseId: string, rowId: string) {
@@ -535,7 +534,7 @@ export class Runner {
       } else if (p?.type === "connect") {
         this.store.push(caseId, { type: "connect", toolkit: p.toolkit, reason: p.reason, status: "pending" });
       } else if (p?.type === "plan") {
-        this.store.push(caseId, { type: "plan", title: p.title, steps: p.steps, status: "pending" });
+        this.store.push(caseId, { type: "plan", title: p.title, plan: p.plan, status: "pending" });
       }
 
       const now = this.store.case(caseId)!;

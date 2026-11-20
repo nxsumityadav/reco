@@ -51,7 +51,7 @@ export type Row = { id: string; at: string } & (
   | { type: "artifact"; fileId: string; name: string; caption?: string }
   | { type: "browser"; site: string; status: "live" | "paused" | "done"; steps: { label: string; done: boolean }[] }
   | { type: "handoff"; reason: string; status: "pending" | "done" }
-  | { type: "plan"; title: string; steps: string[]; note?: string; status: "pending" | "approved" | "changes" }
+  | { type: "plan"; title: string; plan?: string; steps?: string[]; note?: string; status: "pending" | "approved" | "changes" }
   | { type: "connect"; toolkit: string; reason: string; status: "pending" | "connected" | "skipped" }
   | { type: "notice"; tone: "info" | "error"; text: string }
 );
@@ -158,8 +158,8 @@ export class Api {
   browserFill = (id: string, field: string) => this.req(`/cases/${id}/browser/fill`, { method: "POST", body: JSON.stringify({ field }) });
   connected = (id: string, row: string, connected: boolean) =>
     this.req(`/cases/${id}/rows/${row}/connected`, { method: "POST", body: JSON.stringify({ connected }) });
-  plan = (id: string, row: string, approved: boolean, steps?: string[], note?: string) =>
-    this.req(`/cases/${id}/rows/${row}/plan`, { method: "POST", body: JSON.stringify({ approved, steps, note }) });
+  plan = (id: string, row: string, approved: boolean, plan?: string, note?: string) =>
+    this.req(`/cases/${id}/rows/${row}/plan`, { method: "POST", body: JSON.stringify({ approved, plan, note }) });
   handBack = (id: string, row: string) => this.req(`/cases/${id}/rows/${row}/handback`, { method: "POST" });
   upload = (files: File[], caseId?: string) => {
     const form = new FormData();

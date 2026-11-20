@@ -86,10 +86,15 @@ export function builtInTools(s: RunScope): GuardedTool[] {
       tool: tool(async () => "(waiting for the user's OK on the plan)", {
         name: "propose_plan",
         description:
-          "Show the user your plan for this case and wait for their OK before contacting anyone. 3–6 short steps: who you'll contact, in what order, what you'll ask for. They can approve, edit the steps, or ask for changes. Propose again if the plan changes.",
+          "Show the user your plan for this case as a short document and wait for their OK before contacting anyone. They can edit it, approve it, or ask for changes. Propose again if the plan changes.",
         schema: z.object({
-          title: z.string().max(80).describe("e.g. 'Get the TV panel repaired under warranty'"),
-          steps: z.array(z.string().max(160)).min(1).max(8),
+          title: z.string().max(80).describe("The outcome, e.g. 'Get the Thomson TV panel repaired under warranty'"),
+          plan: z
+            .string()
+            .max(4000)
+            .describe(
+              "Markdown with these sections, each brief and specific: '## Goal' (the outcome and by when), '## What I know' (facts from the user, files and email, with dates and amounts), '## Approach' (numbered actions: who, which channel, what you'll ask for and cite), '## If they don't respond' (the escalation ladder with timings: grievance officer, public post, National Consumer Helpline, e-Daakhil), '## What I need from you' (only if anything), '## Done when' (what counts as resolved).",
+            ),
         }),
       }),
     },

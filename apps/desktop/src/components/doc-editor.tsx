@@ -14,11 +14,15 @@ export function DocEditor({
   onChange,
   className,
   autoFocus,
+  placeholder = "Write something Reco should remember…",
+  editable = true,
 }: {
   value: string;
   onChange: (markdown: string) => void;
   className?: string;
   autoFocus?: boolean;
+  placeholder?: string;
+  editable?: boolean;
 }) {
   const changed = useRef(onChange);
   changed.current = onChange;
@@ -27,10 +31,11 @@ export function DocEditor({
     extensions: [
       StarterKit.configure({ link: { openOnClick: false, autolink: false }, codeBlock: false }),
       Markdown,
-      Placeholder.configure({ placeholder: "Write something Reco should remember…" }),
+      Placeholder.configure({ placeholder }),
     ],
     content: value,
     contentType: "markdown",
+    editable,
     autofocus: autoFocus ? "end" : false,
     editorProps: { attributes: { class: "reco-doc outline-none", spellcheck: "true" } },
     onUpdate: ({ editor }) => changed.current(editor.getMarkdown()),

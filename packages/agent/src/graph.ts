@@ -20,7 +20,7 @@ export type Pause =
     }
   | { type: "approval"; tool: string; args: Record<string, unknown>; reason: string }
   | { type: "handoff"; reason: string }
-  | { type: "plan"; title: string; steps: string[] }
+  | { type: "plan"; title: string; plan: string }
   | { type: "connect"; toolkit: string; reason: string };
 
 /** What the app sends back to resume. */
@@ -166,8 +166,8 @@ export function buildCaseGraph(o: BuildOptions) {
       } else if (p.name === "request_connector") {
         p.resume = interrupt<Pause, Resume>({ type: "connect", toolkit: String(p.args.toolkit), reason: String(p.args.why ?? "") });
       } else if (p.name === "propose_plan") {
-        const steps = Array.isArray(p.args.steps) ? (p.args.steps as unknown[]).map(String).filter(Boolean) : [];
-        p.resume = interrupt<Pause, Resume>({ type: "plan", title: String(p.args.title ?? "Plan"), steps });
+        const legacy = Array.isArray(p.args.steps) ? (p.args.steps as unknown[]).map((s, i) => `${i + 1}. ${String(s)}`).join("\n") : "";
+        p.resume = interrupt<Pause, Resume>({ type: "plan", title: String(p.args.title ?? "Plan"), plan: String(p.args.plan ?? legacy) });
       } else if (p.d.kind === "ask") {
         p.resume = interrupt<Pause, Resume>({ type: "approval", tool: p.name, args: p.args, reason: p.d.reason });
       }
@@ -204,9 +204,9 @@ export function buildCaseGraph(o: BuildOptions) {
         continue;
       }
       if (p.name === "propose_plan") {
-        const r = p.resume as { approved: boolean; args?: { steps?: string[]; note?: string } };
-        const steps = r?.args?.steps?.length ? r.args.steps : ((p.args.steps as string[]) ?? []);
-        if (r?.approved) reply(`The user approved the plan${r.args?.steps ? " (with their edits)" : ""}. Follow it:\n${steps.map((s, i) => `${i + 1}. ${s}`).join("\n")}`);
+        const r = p.resume as { approved: boolean; args?: { plan?: string; note?: string } };
+        const plan = r?.args?.plan ?? String(p.args.plan ?? "");
+        if (r?.approved) reply(`The user approved the plan${r.args?.plan ? " (with their edits)" : ""}. Follow it:\n\n${plan}`);
         else reply(`The user wants a different plan${r?.args?.note ? `: ${r.args.note}` : ""}. Revise it and propose it again.`);
         continue;
       }
