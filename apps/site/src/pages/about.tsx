@@ -33,6 +33,19 @@ export function AboutPage() {
           </a>
         </p>
       </article>
+      <section id="credits" aria-labelledby="credits-title" className="mx-auto max-w-2xl px-5 pt-14 sm:px-8">
+        <h2 id="credits-title" className="text-[15px] font-semibold text-ink">
+          Film credits
+        </h2>
+        <p className="mt-2 text-[15px] leading-relaxed text-muted">
+          Footage: Refrigerator opening & closing – Cinesim Media; Office employee work and stress – Copyright Free Stock
+          Footage; stressed people compilation – All Video Free (all{" "}
+          <a href="https://creativecommons.org/licenses/by/3.0/" className="text-ink-soft underline decoration-sand-2 underline-offset-4 hover:decoration-ink" rel="license noopener" target="_blank">
+            CC BY
+          </a>
+          , via YouTube).
+        </p>
+      </section>
       <Cta />
     </>
   );
