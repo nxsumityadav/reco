@@ -1,12 +1,12 @@
-import { Key01Icon, LaptopIcon, SourceCodeIcon, UserCheck01Icon } from "@hugeicons/core-free-icons";
+import { Folder01Icon, LaptopIcon, SourceCodeIcon, UserCheck01Icon } from "@hugeicons/core-free-icons";
 import { Icon, type IconData } from "@/components/icon";
 import { Play } from "@/components/in-view";
 import "./privacy.css";
 
 const POINTS: { icon: IconData; title: string; body: string }[] = [
-  { icon: LaptopIcon, title: "Your files stay yours", body: "Never stored on our servers. Your own keys keep everything on your Mac." },
+  { icon: LaptopIcon, title: "Runs on your Mac", body: "Your cases live on your computer." },
   { icon: UserCheck01Icon, title: "Nothing without your OK", body: "Every email, post and form waits for you." },
-  { icon: Key01Icon, title: "Your keys, encrypted", body: "Bring your own AI, or use OpenCode free." },
+  { icon: Folder01Icon, title: "Your files stay yours", body: "Never on our servers: your own Drive, or your Mac." },
   { icon: SourceCodeIcon, title: "Open source", body: "Read every line. Build it yourself." },
 ];
 

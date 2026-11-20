@@ -7,7 +7,7 @@ const STEPS = [
     title: "Open it once",
     body: "Test builds aren't notarized yet, so macOS stops the first launch. Go to System Settings, Privacy & Security, and click Open Anyway. On macOS 14 or earlier, right-click Reco and choose Open.",
   },
-  { title: "Connect your AI", body: "Add a free Gemini key, any other AI key, or pick OpenCode to start without one." },
+  { title: "Tell it your first case", body: "Start free with the daily allowance. Connect your email so Reco can write and read replies." },
 ];
 
 export function DownloadPage() {

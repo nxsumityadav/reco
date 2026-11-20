@@ -52,7 +52,7 @@ export const CATEGORIES: { id: CategoryId; name: string; line: string }[] = [
 ];
 
 const TIME = (h: string) => ({ value: h, label: "on hold, in chats and writing emails, that you skip" });
-const FREE = { value: "₹0", label: "for Reco in early access, with a free AI key or OpenCode" };
+const FREE = { value: "₹0", label: "to start with Reco, with a daily allowance included" };
 
 export const USE_CASES: UseCase[] = [
   // Get money back

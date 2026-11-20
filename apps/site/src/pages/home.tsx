@@ -5,42 +5,40 @@ import {
 import { Icon } from "@/components/icon";
 import { Bento } from "@/components/bento";
 import { PrivacySection } from "@/components/privacy";
+import { ControlSection, HowItWorks, LawSection } from "@/components/sections";
 import { Announce, BrandMarquee, ClientOnly, Cta, Faqs, IndiaFlag, SectionHead, Sky } from "@/components/ui";
 import { UseCaseTabs } from "@/components/use-case-card";
 import "@/demo/demo.css";
 
 const RecoDemo = lazy(() => import("@/demo/reco-demo"));
 
-export const HOME_STEPS = [
-  { title: "Tell Reco what went wrong", body: "A sentence is enough. Add the invoice or forward the order email." },
-  { title: "Approve what it sends", body: "Reco drafts the email, form or post. Nothing goes out until you say yes." },
-  { title: "It follows up until it's fixed", body: "It watches for replies, nudges, and escalates when brands go quiet." },
-];
+export { HOME_STEPS } from "@/components/sections";
 
 export const HOME_FAQS = [
   {
     q: "What is Reco?",
-    a: "Reco is a personal AI agent for consumers in India. It gets brands to honour refunds, warranties, cancellations and compensation by writing emails, filling forms and following up for you, with your approval on every message.",
+    a: "Reco is a personal agent for consumers in India. It gets brands to honour warranty, refund, return, replacement and cancellation claims. You describe the problem once, and it keeps at it until it's sorted.",
   },
   {
     q: "How does Reco get my money back?",
-    a: "It writes to the brand from your own email with the facts and rules that apply, follows up when they go quiet, escalates to the company's grievance officer, and prepares a National Consumer Helpline complaint if needed.",
+    a: "It gathers the facts from your email and invoices, writes a short plan you approve, then works it step by step: brand support, the grievance officer, a public post, the National Consumer Helpline, and a consumer commission complaint if it comes to that.",
   },
   {
-    q: "Is Reco free?",
-    a: "Yes, during early access. Reco uses your own AI key (a free Gemini key works), or OpenCode with no key at all.",
-  },
-  {
-    q: "Is my data safe with Reco?",
-    a: "Your files are never stored on Reco's servers. Personal details like your phone and address are encrypted and hidden from the AI. With your own keys everything runs on your Mac, keys encrypted. The code is open source.",
+    q: "Does Reco know consumer law?",
+    a: "It researches it for each case. It finds relevant judgments from the Supreme Court, High Courts and consumer commissions, checks each against the court's own copy, and cites only the ones it has verified. It isn't a lawyer, so check anything important.",
   },
   {
     q: "Will Reco send anything without asking me?",
-    a: "No. By default every email, post and form waits for your approval. You can give it more freedom later if you want.",
+    a: "Not unless you let it. There are three modes: ask first (the default), auto for private emails, and full auto. Payments, settlements, sign-ins and writing to someone new always wait for you.",
   },
   {
+    q: "Is my data safe with Reco?",
+    a: "Reco runs on your Mac. Your phone, address and PIN are encrypted and filled into forms without the AI ever seeing them, and your files never go to Reco's servers. The code is open source.",
+  },
+  { q: "How much does Reco cost?", a: "It's free to start, with a daily allowance. If you use it a lot, you can bring your own AI key." },
+  {
     q: "Does Reco work 24/7?",
-    a: "Reco checks for replies and sends follow-ups on schedule whenever your Mac is awake. Reco Cloud, coming later, keeps it working with the lid closed.",
+    a: "Today it follows up whenever your Mac is awake. Running 24/7 in the cloud, with your laptop closed, is coming soon.",
   },
   {
     q: "Which brands does Reco work with?",
@@ -54,15 +52,15 @@ function Hero() {
     <section className="relative overflow-hidden pt-[76px]">
       <Sky />
       <div className="relative mx-auto grid max-w-5xl justify-items-center px-5 pt-12 text-center sm:px-8 sm:pt-16">
-        <Announce href="/use-cases" tag={<><IndiaFlag /> Made for India</>}>
-          Early access is open
+        <Announce href="/download" tag={<><IndiaFlag /> Made for India</>}>
+          Early access for Mac
         </Announce>
         <h1 className="display mt-7 max-w-4xl text-[42px] sm:text-[72px]">
-          <span className="block">Meet Reco,</span>
-          <span className="block text-balance">the agent that gets your money back</span>
+          <span className="block text-balance">The brand has a support team.</span>
+          <span className="block">Now you do too.</span>
         </h1>
-        <p className="mt-5 max-w-lg text-[17px] leading-relaxed text-balance text-ink-soft sm:text-[19px]">
-          Refunds, warranties and cancellations, chased for you 24/7.
+        <p className="mt-5 max-w-xl text-[17px] leading-relaxed text-balance text-ink-soft sm:text-[19px]">
+          Reco chases refunds, warranties, returns and cancellations until they're sorted. Tell it once.
         </p>
         <div className="mt-8 flex flex-wrap justify-center gap-3">
           <a href="#waitlist" className="btn btn-dark">
@@ -93,25 +91,8 @@ function Hero() {
 function Features() {
   return (
     <section id="features" className="mx-auto max-w-6xl px-5 pt-28 sm:px-8">
-      <SectionHead center eyebrow="What Reco does" title="Everything you'd do, done for you" />
+      <SectionHead center eyebrow="What Reco does" title="Everything you'd do, without the hours on hold" />
       <Bento />
-    </section>
-  );
-}
-
-function HowItWorks() {
-  return (
-    <section id="how" className="mx-auto max-w-6xl px-5 pt-28 sm:px-8">
-      <SectionHead center eyebrow="How it works" title="Three steps. One of them is yours" />
-      <ol className="mt-16 grid gap-12 sm:grid-cols-3 sm:gap-8">
-        {HOME_STEPS.map((s, i) => (
-          <li key={s.title} className="grid content-start justify-items-center gap-4 text-center">
-            <span className="font-serif text-[56px] leading-none font-semibold text-accent/25">{i + 1}</span>
-            <h3 className="text-[19px] font-semibold tracking-[-0.01em]">{s.title}</h3>
-            <p className="max-w-xs text-[15px] leading-relaxed text-ink-soft">{s.body}</p>
-          </li>
-        ))}
-      </ol>
     </section>
   );
 }
@@ -138,8 +119,10 @@ export function Home() {
     <>
       <Hero />
       <BrandMarquee />
-      <Features />
       <HowItWorks />
+      <Features />
+      <LawSection />
+      <ControlSection />
       <UseCases />
       <PrivacySection />
       <Faqs items={HOME_FAQS} />

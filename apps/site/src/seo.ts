@@ -58,7 +58,7 @@ export const softwareApp = (origin: string): Json => ({
   operatingSystem: "macOS",
   description: SUMMARY,
   url: origin,
-  offers: { "@type": "Offer", price: "0", priceCurrency: "INR", description: "Free during early access" },
+  offers: { "@type": "Offer", price: "0", priceCurrency: "INR", description: "Free to start, with a daily allowance" },
   publisher: { "@id": `${origin}/#org` },
   featureList: [
     "Writes and sends emails from your own account",

@@ -185,7 +185,7 @@ export function Bento() {
       <Tile icon={Mail01Icon} title="Writes from your email" body="Your Gmail or Outlook, with the facts and rules that apply." tone="warm" className="sm:col-span-2">
         <EmailStory />
       </Tile>
-      <Tile icon={Clock01Icon} title="Follows up 24/7" body="Nudges on schedule so nothing goes cold." tone="cyan">
+      <Tile icon={Clock01Icon} title="Keeps at it" body="Follows up on schedule, so nothing goes cold." tone="cyan">
         <FollowUpStory />
       </Tile>
       <Tile icon={BrowserIcon} title="Fills forms for you" body="Brand portals and complaint sites." tone="violet">

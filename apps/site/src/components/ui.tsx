@@ -122,14 +122,14 @@ export function Faqs({ items, title = "Questions, answered" }: { items: { q: str
 }
 
 /** The closing call to action: the sky, one line, the waitlist. */
-export function Cta({ title = "Get your money back with just a message" }: { title?: string }) {
+export function Cta({ title = "Your own support team, from one message" }: { title?: string }) {
   return (
     <section id="waitlist" className="relative mx-auto mt-32 max-w-[1400px] px-3 sm:px-6">
       <div className="relative overflow-hidden rounded-[36px] px-6 py-24 sm:py-32">
         <Sky solid />
         <div className="relative mx-auto grid max-w-2xl justify-items-center gap-8 text-center">
           <h2 className="display text-[40px] sm:text-[60px]">{title}</h2>
-          <p className="max-w-md text-[17px] text-ink-soft">Early access is opening a few people at a time. Join the list.</p>
+          <p className="max-w-md text-[17px] text-ink-soft">Free to start. Mac app now, 24/7 in the cloud soon.</p>
           <WaitlistForm center />
         </div>
       </div>
