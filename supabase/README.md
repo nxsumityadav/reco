@@ -9,7 +9,7 @@ holds Reco's own AI key and gives each signed-in person a daily ₹ allowance on
 brew install supabase/tap/supabase
 supabase login
 supabase link --project-ref <your-project-ref>
-supabase db push                      # creates the tables, incl. cloud_usage
+supabase db push                      # tables, cloud_usage, and the temporary-email block
 ```
 
 ## Keys (Supabase secrets, never in the app)
@@ -27,3 +27,11 @@ supabase functions deploy reco-cloud
 
 The function is then at `https://<project-ref>.supabase.co/functions/v1/reco-cloud/v1` and speaks the
 OpenAI chat-completions format. Requests need the signed-in user's access token as the bearer.
+
+## Sign-in rules (Dashboard)
+
+- Authentication → Sign In / Providers → Email: on, "Confirm email" on. People sign in with a magic
+  link, or set a password once and verify their email before it works.
+- Authentication → Hooks → **Before User Created** → Postgres → `public.hook_before_user_created`.
+  This refuses temporary and disposable email addresses for every kind of sign-up. Add domains any
+  time: `insert into public.blocked_email_domains values ('example-temp.com');`
