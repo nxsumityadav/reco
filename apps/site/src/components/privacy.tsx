@@ -1,12 +1,12 @@
-import { Key01Icon, LaptopIcon, SourceCodeIcon, UserCheck01Icon } from "@hugeicons/core-free-icons";
+import { Folder01Icon, LaptopIcon, SecurityLockIcon, SourceCodeIcon, UserCheck01Icon } from "@hugeicons/core-free-icons";
 import { Icon, type IconData } from "@/components/icon";
 import { Play } from "@/components/in-view";
 import "./privacy.css";
 
 const POINTS: { icon: IconData; title: string; body: string }[] = [
-  { icon: LaptopIcon, title: "Stays on your Mac", body: "Cases and documents never touch our servers." },
+  { icon: LaptopIcon, title: "Runs on your Mac", body: "Your cases live on your computer." },
   { icon: UserCheck01Icon, title: "Nothing without your OK", body: "Every email, post and form waits for you." },
-  { icon: Key01Icon, title: "Your keys, encrypted", body: "Bring your own AI, or use OpenCode free." },
+  { icon: Folder01Icon, title: "Your files stay yours", body: "Never on our servers: your own Drive, or your Mac." },
   { icon: SourceCodeIcon, title: "Open source", body: "Read every line. Build it yourself." },
 ];
 
@@ -47,7 +47,12 @@ export function PrivacySection() {
         <div aria-hidden className="pv-glow" />
         <div className="relative mx-auto max-w-6xl">
           <div className="mx-auto grid max-w-2xl justify-items-center gap-4 text-center">
-            <p className="text-[14px] font-medium text-white/55">Privacy and security</p>
+            <p className="inline-flex items-center gap-2 rounded-full bg-white/[0.08] py-1.5 pr-3.5 pl-2 text-[14px] font-medium text-white/80 shadow-[inset_0_0_0_1px_rgb(255_255_255/0.08)]">
+              <span className="inline-flex size-6 items-center justify-center rounded-full bg-white/10">
+                <Icon icon={SecurityLockIcon} className="size-[15px] text-white" />
+              </span>
+              Privacy and security
+            </p>
             <h2 className="heading text-[36px] sm:text-[56px]">Private by design</h2>
             <p className="max-w-md text-[17px] leading-relaxed text-white/65">Your data, your keys, your call on every word.</p>
           </div>

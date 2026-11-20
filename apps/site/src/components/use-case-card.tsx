@@ -8,7 +8,7 @@ export function UseCaseCard({ u }: { u: UseCase }) {
   return (
     <a
       href={`/use-cases/${u.slug}`}
-      className="group relative flex flex-col rounded-[28px] bg-white p-2 shadow-[0_0_0_1px_rgb(31_29_26/0.05),0_1px_2px_rgb(31_29_26/0.04)] transition duration-300 hover:-translate-y-0.5 hover:shadow-[0_0_0_1px_rgb(31_29_26/0.06),0_24px_48px_-28px_rgb(60_50_120/0.35)]"
+      className="group relative flex min-w-0 flex-col rounded-[28px] bg-white p-2 shadow-[0_0_0_1px_rgb(31_29_26/0.05),0_1px_2px_rgb(31_29_26/0.04)] transition duration-300 hover:-translate-y-0.5 hover:shadow-[0_0_0_1px_rgb(31_29_26/0.06),0_24px_48px_-28px_rgb(60_50_120/0.35)]"
     >
       <div className="flex flex-1 flex-col px-5 pt-5 pb-4">
         <div className="flex items-start justify-between">

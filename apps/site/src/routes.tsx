@@ -24,9 +24,9 @@ export type Route = {
 
 const home: Route = {
   path: "/",
-  title: "Reco · The personal AI agent that gets your money back",
+  title: "Reco · Your personal agent for refunds, warranties and cancellations",
   description:
-    "Reco gets brands like Flipkart, Amazon and IndiGo to honour refunds, warranties, cancellations and compensation. It emails, fills complaint forms and follows up 24/7. Private, open source, made in India.",
+    "The brand has a support team. Now you do too. Reco gets Flipkart, Amazon, IndiGo and others to honour refunds, warranties, returns and cancellations, escalating until it's sorted. Private, made in India.",
   keywords: KEYWORDS.home,
   jsonLd: (o) => [organization(o), website(o), softwareApp(o), faqPage(HOME_FAQS), howTo("How to get a refund or claim with Reco", HOME_STEPS)],
   render: () => <Home />,

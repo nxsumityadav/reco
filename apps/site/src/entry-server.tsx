@@ -27,7 +27,7 @@ export function llmsTxt(origin: string): string {
     "",
     `> ${SUMMARY}`,
     "",
-    "Reco is a Mac app for consumers (not businesses), built in India. Free during early access. You approve every message it sends. Contact: " + SUPPORT_EMAIL,
+    "Reco is a Mac app for consumers (not businesses), built in India. Free to start, with a daily allowance. You approve every message it sends. Contact: " + SUPPORT_EMAIL,
     "",
     "## Pages",
     `- [Home](${origin}/): what Reco is and how it works`,

@@ -1,4 +1,4 @@
-import { BrowserIcon, CourtHouseIcon, Mail01Icon, Megaphone01Icon, Tick02Icon } from "@hugeicons/core-free-icons";
+import { BrowserIcon, MoneyBag02Icon, Route01Icon, CourtHouseIcon, Mail01Icon, Megaphone01Icon, Tick02Icon } from "@hugeicons/core-free-icons";
 import { Icon, type IconData } from "@/components/icon";
 import { Play } from "@/components/in-view";
 import { UseCaseCard } from "@/components/use-case-card";
@@ -83,20 +83,20 @@ export function UseCasePage({ useCase: u }: { useCase: UseCase }) {
       </section>
 
       <section aria-labelledby="save" className="mx-auto max-w-6xl px-5 pt-28 sm:px-8">
-        <SectionHead center eyebrow="What you save" title={<span id="save">Money back, hours back</span>} />
+        <SectionHead center icon={MoneyBag02Icon} eyebrow="What you save" title={<span id="save">Money back, hours back</span>} />
         <dl className="mt-14 grid gap-4 lg:grid-cols-[1.35fr_1fr]">
           <div className="relative flex min-h-[300px] flex-col justify-end overflow-hidden rounded-[32px] p-8 sm:p-10">
             <Sky solid />
             <div className="relative">
               <dt className="text-[15px] font-medium text-ink-soft">Typically at stake</dt>
-              <dd className="mt-3 font-serif text-[52px] leading-[0.95] font-semibold tracking-[-0.035em] sm:text-[72px]">{u.save[0]!.value}</dd>
+              <dd className="mt-3 text-[52px] leading-[0.95] font-semibold tracking-[-0.045em] sm:text-[72px]">{u.save[0]!.value}</dd>
               <dd className="mt-4 max-w-sm text-[16px] leading-relaxed text-ink-soft">{u.save[0]!.label}</dd>
             </div>
           </div>
           <div className="grid gap-4">
             {u.save.slice(1).map((s) => (
               <div key={s.label} className="flex flex-col justify-end rounded-[32px] bg-white p-8 shadow-[0_0_0_1px_rgb(31_29_26/0.05)]">
-                <dd className="font-serif text-[44px] leading-none font-semibold tracking-[-0.03em]">{s.value}</dd>
+                <dd className="text-[44px] leading-none font-semibold tracking-[-0.04em]">{s.value}</dd>
                 <dt className="mt-3 text-[15px] leading-relaxed text-muted">{s.label}</dt>
               </div>
             ))}
@@ -106,7 +106,7 @@ export function UseCasePage({ useCase: u }: { useCase: UseCase }) {
       </section>
 
       <section id="how" className="mx-auto max-w-6xl px-5 pt-32 sm:px-8">
-        <SectionHead center eyebrow="How it works" title="You decide. Reco does the rest" />
+        <SectionHead center icon={Route01Icon} eyebrow="How it works" title="You decide. Reco does the rest" />
         <ol className="mt-14 grid gap-4 sm:grid-cols-3">
           {u.steps.map((s, i) => (
             <li key={s.title} className="rounded-[28px] bg-white p-7 shadow-[0_0_0_1px_rgb(31_29_26/0.05)] sm:p-8">
