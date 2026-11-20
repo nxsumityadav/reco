@@ -22,7 +22,8 @@ export const SARVAM_PRICES: Record<string, Price> = {
 };
 
 /** The models Reco Cloud offers on Reco's own Sarvam key. */
-export const RECO_CLOUD_MODELS = ["glm5.3", "glm5.3-flash", "gemma4", "deepseekv4.1-flash-1017", "deepseekv4-pro"];
+/** Reco's own models: the best value on Sarvam for this work (tools, Indian languages, photos), cheapest first. */
+export const RECO_CLOUD_MODELS = ["glm5.3-flash", "deepseekv4.1-flash-1017"];
 
 export interface Usage {
   input: number;

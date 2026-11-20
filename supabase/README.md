@@ -19,7 +19,7 @@ Fill `supabase/.env.secrets` (git-ignored) and load it with `supabase secrets se
 ```bash
 supabase secrets set \
   RECO_SARVAM_API_KEY=... \
-  RECO_SARVAM_MODELS=glm5.3,glm5.3-flash,gemma4,deepseekv4.1-flash-1017,deepseekv4-pro \
+  RECO_SARVAM_MODELS=glm5.3-flash,deepseekv4.1-flash-1017 \
   RECO_FREE_MONTHLY_INR=100 \
   RECO_UNLIMITED_EMAILS=you@example.com
 supabase functions deploy reco-cloud

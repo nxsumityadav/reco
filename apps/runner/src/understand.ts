@@ -197,5 +197,14 @@ export const VISION_PROMPT = `You're helping someone in India prepare a consumer
 Only describe what you can see. Don't guess what isn't visible. Plain text, under 180 words.`;
 
 /** Providers whose usual models can look at images, best first. Others are tried after these. */
-export const VISION_ORDER = ["gemini", "anthropic", "openai", "openrouter", "mistral", "custom", "opencode"];
-export const NO_VISION = new Set(["sarvam", "deepseek", "opencode-local"]);
+export const VISION_ORDER = ["gemini", "anthropic", "openai", "sarvam", "openrouter", "mistral", "custom", "opencode"];
+export const NO_VISION = new Set(["deepseek", "opencode-local"]);
+/** Sarvam models that read images well (tested on an invoice and a damaged-product photo). */
+export const SARVAM_VISION = ["glm5.3-flash"];
+
+/** Whether a saved model is worth showing a photo to. */
+export function canSee(m: { provider: string; model: string }): boolean {
+  if (NO_VISION.has(m.provider)) return false;
+  if (m.provider === "sarvam") return SARVAM_VISION.includes(m.model);
+  return true;
+}

@@ -55,7 +55,7 @@ before(async () => {
       RECO_SECRETS: JSON.stringify({
         // A text-only model first (skipped for photos), then one that can see.
         models: [
-          { provider: "sarvam", model: "glm5.3", apiKey: "sk-none", label: "Sarvam" },
+          { provider: "deepseek", model: "deepseek-chat", apiKey: "sk-none", label: "DeepSeek" },
           { provider: "custom", model: "mock-vision", apiKey: "sk-test", baseUrl: `http://127.0.0.1:${modelPort}/v1`, label: "Mock" },
         ],
         services: {},

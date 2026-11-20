@@ -564,11 +564,8 @@ const MONTHLY_INR = 100;
 const DAILY_INR = Math.round((MONTHLY_INR / 30) * 100) / 100;
 /** Reco's models, each shown with its maker's mark. */
 const RECO_MODELS = [
-  { name: "DeepSeek V4.1 Flash", maker: "deepseek" },
-  { name: "DeepSeek V4 Pro", maker: "deepseek" },
-  { name: "GLM 5.3 Flash", maker: "zai", label: "Z.ai" },
-  { name: "GLM 5.3", maker: "zai", label: "Z.ai" },
-  { name: "Gemma 4", maker: "gemini" },
+  { name: "GLM 5.3 Flash", maker: "zai", label: "Z.ai", note: "Reads photos" },
+  { name: "DeepSeek V4.1 Flash", maker: "deepseek", note: "Long cases" },
 ];
 
 const compact = (n: number) => (n >= 1_000_000 ? `${(n / 1_000_000).toFixed(1)}M` : n >= 1000 ? `${Math.round(n / 1000)}k` : String(n));
@@ -613,6 +610,7 @@ function RecoModels() {
               <div key={m.name} className="flex items-center gap-2.5 rounded-inner px-1.5 py-1.5">
                 <BrandLogo id={m.maker} name={m.label} className="size-6 rounded-[7px]" />
                 <span className="truncate text-[13.5px]">{m.name}</span>
+                <span className="ml-auto flex-none text-[12px] text-muted-foreground">{m.note}</span>
               </div>
             ))}
           </div>

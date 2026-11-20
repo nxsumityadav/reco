@@ -10,7 +10,7 @@
 import { createClient } from "jsr:@supabase/supabase-js@2";
 
 const env = (k: string, d = "") => Deno.env.get(k) ?? d;
-const MODELS = env("RECO_SARVAM_MODELS", "glm5.3,glm5.3-flash,gemma4,deepseekv4.1-flash-1017,deepseekv4-pro").split(",").map((m) => m.trim());
+const MODELS = env("RECO_SARVAM_MODELS", "glm5.3-flash,deepseekv4.1-flash-1017").split(",").map((m) => m.trim());
 const DAILY_INR = Number(env("RECO_FREE_MONTHLY_INR", "100")) / 30;
 const UNLIMITED = env("RECO_UNLIMITED_EMAILS").split(",").map((e) => e.trim().toLowerCase()).filter(Boolean);
 

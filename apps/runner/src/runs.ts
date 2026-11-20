@@ -28,7 +28,7 @@ import { z } from "zod";
 import { findAgentBrowser, localBrowser, refreshShot, typeIntoFocused } from "./browser";
 import { seedMemory } from "./onboarding";
 import { readUrl } from "./reader";
-import { NO_VISION, readFile, VISION_ORDER, VISION_PROMPT, visionJpeg } from "./understand";
+import { canSee, readFile, VISION_ORDER, VISION_PROMPT, visionJpeg } from "./understand";
 import { LIMITS } from "./limits";
 import { FileSync, parseStorage, type StorageConfig } from "./storage";
 import { FileSaver } from "./saver";
@@ -540,7 +540,9 @@ export class Runner {
     const img = await visionJpeg(readFileSync(this.store.p(f.path)), f.name);
     if (!img) return;
     const rank = (p: string) => (VISION_ORDER.includes(p) ? VISION_ORDER.indexOf(p) : VISION_ORDER.length);
-    const candidates = this.secrets.models.filter((m) => !NO_VISION.has(m.provider)).sort((a, b) => rank(a.provider) - rank(b.provider));
+    // A saved Sarvam key can also look through GLM 5.3 Flash, even when the case uses another Sarvam model.
+    const saved = this.secrets.models.flatMap((m) => (m.provider === "sarvam" && !canSee(m) ? [{ ...m, model: "glm5.3-flash" }] : [m]));
+    const candidates = saved.filter(canSee).sort((a, b) => rank(a.provider) - rank(b.provider));
     const url = `data:${img.mime};base64,${img.data.toString("base64")}`;
     for (const m of candidates) {
       try {
