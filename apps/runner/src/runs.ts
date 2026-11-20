@@ -1174,7 +1174,11 @@ export class Runner {
       this.composio = null; // reload tools after connecting
       return { id: req.id, redirectUrl: req.redirectUrl ?? null };
     } catch (e) {
-      const why = (e as Error).message.match(/"message":"([^"]+)"/)?.[1] ?? (e as Error).message;
+      // The SDK wraps Composio's answer ("Failed to create connected account link"); the real reason is in cause.
+      const err = e as Error & { cause?: Error & { status?: number; error?: unknown } };
+      const raw = [err.cause?.message, err.cause?.error ? JSON.stringify(err.cause.error) : "", err.message].filter(Boolean).join(" ");
+      const why = raw.match(/"message":"([^"]+)"/)?.[1] ?? err.cause?.message ?? err.message;
+      console.error("[connect]", toolkit, raw.slice(0, 600));
       throw new Error(this.viaCloud ? `Couldn't start connecting ${toolkit} through Reco Cloud: ${why}` : `Composio couldn't start connecting ${toolkit}: ${why}`);
     }
   }
