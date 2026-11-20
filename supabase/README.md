@@ -14,6 +14,8 @@ supabase db push                      # creates the tables, incl. cloud_usage
 
 ## Keys (Supabase secrets, never in the app)
 
+Fill `supabase/.env.secrets` (git-ignored) and load it with `supabase secrets set --env-file supabase/.env.secrets`.
+
 ```bash
 supabase secrets set \
   RECO_SARVAM_API_KEY=... \
