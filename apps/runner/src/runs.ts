@@ -8,7 +8,10 @@ import {
   composioTools,
   createModel,
   createSearch,
+  indexWith,
   memoryVault,
+  mergeFacts,
+  reflect,
   type GuardedTool,
   type ModelConfig,
   type Pause,
@@ -77,7 +80,13 @@ function splitSources(text: string): { text: string; sources?: Source[] } {
     .filter(Boolean)
     .map((l) => {
       const url = l.match(/https?:\/\/\S+/)?.[0]?.replace(/[).,]+$/, "");
-      return { title: l.replace(url ?? "", "").replace(/[—–-]\s*$/, "").trim() || url || l, url };
+      const quote = l.match(/[“"]([^”"]{4,})[”"]/)?.[1];
+      const title = l
+        .replace(url ?? "", "")
+        .replace(/[“"][^”"]*[”"]/, "")
+        .replace(/[\s—–:-]+$/, "")
+        .trim();
+      return { title: title || url || l, url, excerpt: quote };
     });
   return { text: text.slice(0, m.index).trim(), sources };
 }
@@ -427,10 +436,19 @@ export class Runner {
 
       const st = await graph.getState(cfg);
       const msgs = (st.values.messages ?? []) as BaseMessage[];
+      const files = this.store.files(caseId);
       for (const m of msgs.slice(before)) {
         if (m instanceof AIMessage || m.getType?.() === "ai") {
           const t = textOf(m).trim();
-          if (t) this.store.push(caseId, { type: "agent", ...splitSources(t) });
+          if (!t) continue;
+          const parsed = splitSources(t);
+          // A source that names one of the case's files gets an excerpt from the file itself.
+          parsed.sources = parsed.sources?.map((src) => {
+            if (src.excerpt) return src;
+            const f = files.find((x) => x.name.toLowerCase().startsWith(src.title.toLowerCase().slice(0, 14)));
+            return f ? { ...src, excerpt: f.text.replace(/^#.*$/m, "").replace(/\s+/g, " ").trim().slice(0, 220) } : src;
+          });
+          this.store.push(caseId, { type: "agent", ...parsed });
         }
       }
 
@@ -446,6 +464,8 @@ export class Runner {
 
       const now = this.store.case(caseId)!;
       if (now.status !== "resolved") this.store.patchCase(caseId, { status: p ? "needs_you" : "waiting" });
+      // A finished step (not waiting on the user): learn from it, in the background.
+      if (!p && this.store.settings().memoryAuto) void this.learn(caseId, model, msgs);
     } catch (e) {
       const msg = (e as Error).message ?? String(e);
       this.store.push(caseId, { type: "notice", tone: "error", text: friendlyError(msg) });
@@ -465,6 +485,31 @@ export class Runner {
         this.queue.set(caseId, rest);
         void this.run(caseId, next);
       }
+    }
+  }
+
+  /** Save lasting facts from this run to memory. Never blocks or fails the case. */
+  private async learn(caseId: string, model: NonNullable<ReturnType<Runner["model"]>>, msgs: BaseMessage[]) {
+    try {
+      const memory = this.store.memory();
+      const updates = await reflect(model, msgs, memory);
+      const written: string[] = [];
+      for (const u of updates) {
+        const merged = mergeFacts(memory.find((f) => f.path === u.path)?.content, u.path, u.facts);
+        if (merged) {
+          this.store.writeMemory(u.path, merged, "agent");
+          written.push(u.path);
+        }
+      }
+      if (written.length) {
+        const index = this.store.memory().find((f) => f.path === "MEMORY.md")?.content ?? "# Memory\n";
+        const next = indexWith(index, written);
+        if (next) this.store.writeMemory("MEMORY.md", next, "agent");
+        this.store.audit(caseId, "memory_learned", { paths: written });
+        this.emit({ type: "state" });
+      }
+    } catch {
+      /* learning is best-effort */
     }
   }
 

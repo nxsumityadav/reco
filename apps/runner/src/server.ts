@@ -39,6 +39,12 @@ export function createServer(opts: { store: Store; runner: () => Runner; token: 
     }),
   );
 
+  // Delete account and data. The app restarts the runner right after, so no in-memory state survives.
+  app.delete("/all", (c) => {
+    store.wipe();
+    return c.json({ ok: true });
+  });
+
   // Settings and profile (non-secret)
   app.patch("/settings", async (c) => c.json(store.saveSettings(await c.req.json())));
 

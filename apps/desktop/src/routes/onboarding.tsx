@@ -1,13 +1,15 @@
 import { ArrowLeft01Icon, ArrowRight01Icon, CloudIcon, ComputerIcon, Key01Icon, Tick02Icon } from "@hugeicons/core-free-icons";
 import { useEffect, useState, type ReactNode } from "react";
 import { useNavigate } from "react-router";
+import { toast } from "sonner";
 import { Icon } from "@/components/icon";
 import { BrandLogo, Logo } from "@/components/reco";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import type { AutonomyMode } from "@/lib/store";
-import { native } from "@/lib/native";
+import { errorText, native } from "@/lib/native";
+import { KeychainBanner } from "@/components/keychain-banner";
 import { useRunner } from "@/lib/runner";
 import { KeyDialog } from "@/routes/settings/connectors";
 import { AddProviderDialog } from "@/routes/settings/models";
@@ -85,10 +87,13 @@ export function OnboardingRoute() {
   const back = () => setStep(order[Math.max(i - 1, 0)]);
   const finish = async () => {
     try {
-      await api?.patchSettings({ onboarded: true, profile: { name: name.trim(), city: city.trim(), email: state?.settings.profile.email ?? "" } });
+      if (!api) throw new Error("Reco is still starting. Try again in a moment.");
+      await api.patchSettings({ onboarded: true, profile: { name: name.trim(), city: city.trim(), email: state?.settings.profile.email ?? "" } });
       await refresh();
-    } catch {
-      /* the app still works; profile can be set in Settings */
+    } catch (e) {
+      // Don't pretend setup finished if Reco couldn't save it.
+      toast.error("Couldn't finish setup", { description: errorText(e) });
+      return;
     }
     navigate("/", { replace: true });
   };
@@ -109,6 +114,7 @@ export function OnboardingRoute() {
         </div>
       )}
 
+      <KeychainBanner className="fixed top-14 left-1/2 z-20 w-[min(560px,90%)] -translate-x-1/2" />
       <div key={step} className="arrive flex w-full max-w-[560px] flex-1 flex-col justify-center py-20">
         {step === "welcome" && (
           <div className="flex flex-col items-center text-center">

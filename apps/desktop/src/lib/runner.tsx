@@ -89,25 +89,34 @@ export interface AppState {
 interface Conn {
   url: string;
   token: string;
+  generation: number;
 }
 
-async function connect(): Promise<Conn | { error: string }> {
-  if (isTauri) {
-    for (let i = 0; i < 40; i++) {
-      const info = await invoke<{ url?: string; token?: string; error?: string }>("runner_info");
-      if (info.error) return { error: info.error };
-      if (info.url && info.token) {
-        const ok = await fetch(`${info.url}/health`, { headers: { authorization: `Bearer ${info.token}` } })
-          .then((r) => r.ok)
-          .catch(() => false);
-        if (ok) return { url: info.url, token: info.token };
-      }
-      await new Promise((r) => setTimeout(r, 250));
-    }
-    return { error: "Reco's local runner didn't start. Quit and reopen the app." };
+type Info = { url?: string; token?: string; error?: string; generation: number; keychain: "loading" | "ready" | "error"; keychainError?: string };
+
+/** Wait for the runner to be up and answering. No time limit: it may still be starting. */
+async function connect(onSlow?: () => void): Promise<Conn | { error: string }> {
+  if (!isTauri) {
+    // Browser preview: a runner started with `pnpm --filter @reco/runner dev`.
+    return { url: import.meta.env.VITE_RUNNER_URL ?? "http://127.0.0.1:8788", token: import.meta.env.VITE_RUNNER_TOKEN ?? "dev", generation: 0 };
   }
-  // Browser preview: a runner started with `pnpm --filter @reco/runner dev`.
-  return { url: import.meta.env.VITE_RUNNER_URL ?? "http://127.0.0.1:8788", token: import.meta.env.VITE_RUNNER_TOKEN ?? "dev" };
+  const t0 = Date.now();
+  let warned = false;
+  for (;;) {
+    const info = await invoke<Info>("runner_info");
+    if (info.error) return { error: info.error };
+    if (info.url && info.token) {
+      const ok = await fetch(`${info.url}/health`, { headers: { authorization: `Bearer ${info.token}` } })
+        .then((r) => r.ok)
+        .catch(() => false);
+      if (ok) return { url: info.url, token: info.token, generation: info.generation };
+    }
+    if (!warned && Date.now() - t0 > 15_000) {
+      warned = true;
+      onSlow?.();
+    }
+    await new Promise((r) => setTimeout(r, 400));
+  }
 }
 
 export class Api {
@@ -146,6 +155,7 @@ export class Api {
   memory = () => this.req<{ files: { path: string; content: string }[]; log: { at: string; path: string; by: string }[] }>("/memory");
   saveMemory = (path: string, content: string) => this.req("/memory", { method: "PUT", body: JSON.stringify({ path, content }) });
   deleteMemory = (path: string) => this.req(`/memory?path=${encodeURIComponent(path)}`, { method: "DELETE" });
+  deleteAll = () => this.req("/all", { method: "DELETE" });
   patchSettings = (patch: Partial<Settings>) => this.req<Settings>("/settings", { method: "PATCH", body: JSON.stringify(patch) });
   apps = () => this.req<{ id: string; toolkit: string; status: string }[]>("/apps");
   connectApp = (toolkit: string) => this.req<{ id: string; redirectUrl: string | null }>(`/apps/${toolkit}/connect`, { method: "POST" });
@@ -155,7 +165,11 @@ export class Api {
 interface Ctx {
   api: Api | null;
   error: string | null;
+  /** True until the first successful connection, and while reconnecting. */
+  connecting: boolean;
   state: AppState | null;
+  /** Keychain access: "loading" may mean macOS is asking the user for permission. */
+  keychain: { status: "loading" | "ready" | "error"; error?: string };
   refresh: () => Promise<void>;
   /** Bumps when a case changes; case screens refetch on it. */
   caseVersion: Record<string, number>;
@@ -168,12 +182,17 @@ const RunnerCtx = createContext<Ctx | null>(null);
 export function RunnerProvider({ children }: { children: ReactNode }) {
   const [api, setApi] = useState<Api | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [connecting, setConnecting] = useState(true);
   const [state, setState] = useState<AppState | null>(null);
   const [caseVersion, setCaseVersion] = useState<Record<string, number>>({});
+  const [keychain, setKeychain] = useState<Ctx["keychain"]>({ status: isTauri ? "loading" : "ready" });
   const es = useRef<EventSource | null>(null);
+  const gen = useRef(-1);
+  const busy = useRef(false);
 
   const attach = useCallback(async (c: Conn) => {
     const a = new Api(c);
+    gen.current = c.generation;
     setApi(a);
     setError(null);
     try {
@@ -181,6 +200,7 @@ export function RunnerProvider({ children }: { children: ReactNode }) {
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     }
+    setConnecting(false);
     es.current?.close();
     const src = new EventSource(`${c.url}/events?token=${c.token}`);
     src.onmessage = (m) => {
@@ -195,29 +215,64 @@ export function RunnerProvider({ children }: { children: ReactNode }) {
     es.current = src;
   }, []);
 
-  useEffect(() => {
-    void connect().then((c) => ("error" in c ? setError(c.error) : attach(c)));
-    return () => es.current?.close();
+  const reconnect = useCallback(async () => {
+    if (busy.current) return;
+    busy.current = true;
+    setConnecting(true);
+    try {
+      const c = await connect(() => setError("Reco is taking a while to start…"));
+      if ("error" in c) setError(c.error);
+      else await attach(c);
+    } finally {
+      busy.current = false;
+      setConnecting(false);
+    }
   }, [attach]);
+
+  useEffect(() => {
+    void reconnect();
+    // If the runner restarts on its own (crash recovery), follow it to its new port.
+    const watch = isTauri
+      ? setInterval(async () => {
+          if (busy.current) return;
+          const info = await invoke<Info>("runner_info").catch(() => null);
+          if (info) setKeychain({ status: info.keychain, error: info.keychainError });
+          if (info && info.generation !== gen.current && (info.url || info.error)) void reconnect();
+        }, 1500)
+      : undefined;
+    return () => {
+      es.current?.close();
+      if (watch) clearInterval(watch);
+    };
+  }, [reconnect]);
 
   const value = useMemo<Ctx>(
     () => ({
       api,
       error,
+      connecting,
       state,
+      keychain,
       caseVersion,
       refresh: async () => {
         if (api) setState(await api.state());
       },
       reload: async () => {
         if (!isTauri) return;
-        await invoke("restart_runner");
-        const c = await connect();
-        if ("error" in c) setError(c.error);
-        else await attach(c);
+        busy.current = true;
+        setConnecting(true);
+        try {
+          await invoke("restart_runner");
+          const c = await connect();
+          if ("error" in c) setError(c.error);
+          else await attach(c);
+        } finally {
+          busy.current = false;
+          setConnecting(false);
+        }
       },
     }),
-    [api, error, state, caseVersion, attach],
+    [api, error, connecting, state, keychain, caseVersion, attach],
   );
 
   return <RunnerCtx.Provider value={value}>{children}</RunnerCtx.Provider>;

@@ -27,6 +27,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { RenameInput, useCaseActions } from "@/components/case-actions";
+import { KeychainBanner } from "@/components/keychain-banner";
 import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuSeparator, ContextMenuTrigger } from "@/components/ui/context-menu";
 import { useRunner, type CaseRow } from "@/lib/runner";
 import { openExternal, SUPPORT_EMAIL } from "@/lib/native";
@@ -114,6 +115,7 @@ export function AppLayout() {
             </Button>
           )}
         </div>
+        <KeychainBanner className="absolute top-14 left-1/2 z-20 w-[min(560px,90%)] -translate-x-1/2" />
         <div key={location.pathname.split("/").slice(0, 3).join("/")} className="flex min-h-0 flex-1 flex-col">
           <Outlet />
         </div>

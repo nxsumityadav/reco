@@ -59,8 +59,14 @@ before(async () => {
     let body = "";
     req.on("data", (c) => (body += c));
     req.on("end", () => {
-      seen.push(JSON.parse(body || "{}"));
+      const parsed = JSON.parse(body || "{}");
       res.setHeader("content-type", "application/json");
+      // The memory step is the only call made without tools.
+      if (!parsed.tools) {
+        const learned = { updates: [{ path: "brands/flipkart.md", facts: ["Asks for the invoice before anything else"] }] };
+        return res.end(JSON.stringify({ id: "mem", object: "chat.completion", created: 0, model: "mock", choices: [{ index: 0, finish_reason: "stop", message: { role: "assistant", content: JSON.stringify(learned) } }] }));
+      }
+      seen.push(parsed);
       res.end(JSON.stringify(chatReply(n++)));
     });
   });
@@ -137,8 +143,17 @@ test("a real case: intake, case naming, clarifying question with upload, resume,
   const reply = done.thread.find((r: { type: string }) => r.type === "agent");
   assert.match(reply.text, /delivery on 14 Aug \[1\]/);
   assert.deepEqual(reply.sources.map((s: { title: string }) => s.title), ["invoice.txt"]);
+  assert.match(reply.sources[0].excerpt, /delivered 14 Aug 2026/, "the citation quotes the file");
   assert.equal(done.case.status, "waiting");
   assert.equal(done.files.length, 1);
+
+  // After the run, Reco saved what it learned to a real memory file.
+  const mem = await until(
+    () => api("/memory"),
+    (m) => m.files.some((f: { path: string }) => f.path === "brands/flipkart.md"),
+  );
+  assert.match(mem.files.find((f: { path: string }) => f.path === "brands/flipkart.md").content, /- Asks for the invoice before anything else/);
+  assert.match(mem.files.find((f: { path: string }) => f.path === "MEMORY.md").content, /\(brands\/flipkart\.md\)/);
 
   // State lists the case; nothing is pending any more.
   const state = await api("/state");

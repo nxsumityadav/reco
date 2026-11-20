@@ -8,7 +8,7 @@ import {
   SidebarRightIcon,
   Tick02Icon,
 } from "@hugeicons/core-free-icons";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Navigate, useParams } from "react-router";
 import { toast } from "sonner";
 import { ActionCard } from "@/components/action-card";
@@ -46,6 +46,21 @@ export function CaseRoute() {
   const browserRow = data?.thread.findLast((r): r is Extract<Row, { type: "browser" }> => r.type === "browser");
   const version = id ? caseVersion[id] ?? 0 : 0;
   useEffect(() => setBrowserFull(false), [id]);
+
+  // When Reco starts a browser during this visit, show it full size; minimizing docks it.
+  const seenBrowser = useRef<string | null | undefined>(undefined);
+  useEffect(() => {
+    if (!data) return;
+    const latest = browserRow?.id ?? null;
+    if (seenBrowser.current === undefined) seenBrowser.current = latest; // what was already there on open
+    else if (latest && latest !== seenBrowser.current) {
+      seenBrowser.current = latest;
+      setBrowserFull(true);
+    }
+  }, [data, browserRow?.id]);
+  useEffect(() => {
+    seenBrowser.current = undefined;
+  }, [id]);
 
   if (missing) return <Navigate to="/" replace />;
   if (!data || !id) return <div className="flex-1" />;

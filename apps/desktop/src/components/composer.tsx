@@ -38,11 +38,19 @@ export function ModePicker() {
 
 /** Pick which connected model works this case. Lists only models the user actually added. */
 export function ModelPicker({ value, onChange }: { value?: string; onChange: (provider: string) => void }) {
-  const { state } = useRunner();
+  const { state, connecting } = useRunner();
   const navigate = useNavigate();
   const models = state?.runner.models ?? [];
   const current = models.find((m) => m.provider === value) ?? models[0];
 
+  // Not connected yet: we don't know the models, so don't claim there are none.
+  if (!state) {
+    return (
+      <Button variant="ghost" size="sm" disabled className="text-muted-foreground">
+        {connecting ? "Connecting…" : "Not connected"}
+      </Button>
+    );
+  }
   if (!models.length) {
     return (
       <Button variant="ghost" size="sm" className="text-primary" onClick={() => navigate("/settings/models")}>

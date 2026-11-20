@@ -198,6 +198,13 @@ export class Store {
     return row;
   }
 
+  /** Delete account data: every case, file, memory and log on this Mac. */
+  wipe() {
+    for (const e of readdirSync(this.root)) rmSync(join(this.root, e), { recursive: true, force: true });
+    for (const d of ["threads", "files", "memory", "audit"]) mkdirSync(join(this.root, d), { recursive: true });
+    writeFileSync(this.p("memory/MEMORY.md"), "# Memory\n\nWhat Reco has learned about you and the brands you deal with.\n");
+  }
+
   /** Move an upload made before the case existed ("inbox") into the case. */
   moveFile(fileId: string, caseId: string) {
     this.write(

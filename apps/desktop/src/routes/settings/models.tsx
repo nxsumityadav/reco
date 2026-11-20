@@ -37,11 +37,9 @@ export function ModelsSettings() {
   const [saved, setSaved] = useState<SavedProvider[]>([]);
   const [adding, setAdding] = useState<{ provider?: string } | null>(null);
 
-  const [openCodePath, setOpenCodePath] = useState<string | null>(null);
   const refresh = () => native.listSavedProviders().then(setSaved).catch(() => setSaved([]));
   useEffect(() => {
     void refresh();
-    void native.detectOpenCode().then(setOpenCodePath);
   }, []);
 
   return (
@@ -56,18 +54,6 @@ export function ModelsSettings() {
         }
       />
 
-      {openCodePath && !saved.some((p) => p.provider === "opencode") && (
-        <div className="arrive mb-6 flex items-center gap-3 rounded-2xl bg-card px-4 py-3.5 ring-1 ring-border/60">
-          <ProviderMark id="opencode" />
-          <div className="min-w-0 flex-1 leading-tight">
-            <div className="text-[14px] font-medium">OpenCode is installed</div>
-            <div className="mt-0.5 truncate text-[12px] text-muted-foreground">Use your OpenCode key and its models</div>
-          </div>
-          <Button size="sm" onClick={() => setAdding({ provider: "opencode" })}>
-            Connect
-          </Button>
-        </div>
-      )}
 
       <Section>
         {saved.length === 0 ? (

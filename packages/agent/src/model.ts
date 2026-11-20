@@ -29,7 +29,13 @@ export function createModel(c: ModelConfig): BaseChatModel {
     case "openai":
       return new ChatOpenAI({ model: c.model, apiKey: c.apiKey, ...common });
     default: {
-      const baseURL = c.provider === "custom" ? c.baseUrl : openAiCompatible[c.provider];
+      // Sarvam serves sarvam-105b* on v1 and its open-weight models on v2.
+      const baseURL =
+        c.provider === "custom"
+          ? c.baseUrl
+          : c.provider === "sarvam" && !c.model.startsWith("sarvam-105b")
+            ? "https://api.sarvam.ai/v2"
+            : openAiCompatible[c.provider];
       if (!baseURL) throw new Error("Custom providers need a base URL");
       // Sarvam also wants its own header alongside the Bearer token.
       const defaultHeaders = c.provider === "sarvam" ? { "api-subscription-key": c.apiKey } : undefined;
