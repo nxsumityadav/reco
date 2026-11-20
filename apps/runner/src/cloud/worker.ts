@@ -69,6 +69,8 @@ export interface RunDeps {
   composioTools?: () => Promise<GuardedTool[]>;
   /** Release Steel sessions and the like once the run is over. */
   cleanup?: () => Promise<void>;
+  /** How long one check may run (a host's own time limit, minus a margin). Default 12 minutes. */
+  timeoutMs?: number;
   log?: (msg: string, data?: Record<string, unknown>) => void;
 }
 
@@ -89,7 +91,7 @@ export async function runClaimedCase(claim: Claim, deps: RunDeps): Promise<{ out
 
     // Say where this check ran, so the person knows why it happened with the Mac off.
     store.push(claim.caseId, { type: "notice", tone: "info", text: "Reco checked this case from Reco Cloud while your Mac was off." });
-    const after = await runner.chase(claim.caseId);
+    const after = await runner.chase(claim.caseId, deps.timeoutMs);
 
     await pushBack(db, store, runner, claim, pulled);
     await syncMemoryBack(db, store, memory);

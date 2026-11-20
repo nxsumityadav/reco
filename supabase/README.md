@@ -31,7 +31,7 @@ OpenAI chat-completions format. Requests need the signed-in user's access token 
 ## Reco 24/7 (cases keep moving while the Mac is off)
 
 The Mac's runner syncs every case to the `cloud_*` tables and beats a heartbeat each minute. When
-the heartbeat is older than 10 minutes, the Trigger.dev task in `apps/cloud` picks up due cases,
+the heartbeat is older than 10 minutes, the worker in `apps/cloud` (on Vercel, woken by pg_cron) picks up due cases,
 runs the same agent, and writes the results back. See `apps/cloud/README.md`.
 
 1. SQL editor: paste and run, in order, `migrations/20261124000000_cloud_cases.sql` (tables),
@@ -42,6 +42,11 @@ runs the same agent, and writes the results back. See `apps/cloud/README.md`.
 3. Edge Functions → reco-cloud: paste the new `functions/reco-cloud/index.ts` and deploy, with
    "Verify JWT" **off** (the worker's secret isn't a Supabase JWT; the function checks every caller
    itself, as before for people).
+
+4. Once the Vercel worker is up (`apps/cloud/README.md`): add the Vault secrets
+   `reco_cloud_tick_url` and `reco_cloud_runner_secret`, then run
+   `20261124000003_cloud_schedule.sql` (pg_cron wakes the worker every 5 minutes, only when a
+   case is due).
 
 The worker reaches Gmail with Reco's Composio key directly, with the person's Supabase user id as
 the Composio user id: the same identity reco-connect pins on the Mac, so the Gmail connected in the
