@@ -1,7 +1,8 @@
 import { useId, useState, type FormEvent } from "react";
-import { AlertCircleIcon, ArrowRight01Icon, Download04Icon, Loading03Icon, Tick02Icon } from "@hugeicons/core-free-icons";
+import { AlertCircleIcon, ArrowRight01Icon, Loading03Icon, Tick02Icon } from "@hugeicons/core-free-icons";
 import { Icon } from "@/components/icon";
 import { post, type FormState } from "@/lib";
+import { AppleLogo } from "@/components/ui";
 
 function Note({ state, id, center }: { state: FormState; id: string; center?: boolean }) {
   const shown = state.status === "error" || state.status === "done";
@@ -91,7 +92,7 @@ export function DownloadForm() {
     return (
       <div className="grid justify-items-center gap-4">
         <a href={url} className="btn btn-dark" rel="noopener">
-          <Icon icon={Download04Icon} className="size-[18px]" />
+          <AppleLogo className="size-[17px]" />
           Download for Mac
         </a>
         <p className="text-[14px] text-muted">Your download is ready. Setup steps are below.</p>

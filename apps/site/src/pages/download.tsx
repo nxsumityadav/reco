@@ -1,7 +1,5 @@
-import { Apple01Icon } from "@hugeicons/core-free-icons";
 import { DownloadForm } from "@/components/forms";
-import { Icon } from "@/components/icon";
-import { Cta, Sky } from "@/components/ui";
+import { AppleLogo, Cta, Sky } from "@/components/ui";
 
 const STEPS = [
   { title: "Install", body: "Open the downloaded file and drag Reco into Applications." },
@@ -29,7 +27,7 @@ export function DownloadPage() {
             <DownloadForm />
           </div>
           <p className="mt-2 inline-flex items-center gap-1.5 text-[13px] text-muted">
-            <Icon icon={Apple01Icon} className="size-4" />
+            <AppleLogo className="size-[14px] text-ink-soft" />
             For Mac. No code yet? <a href="#waitlist" className="text-ink underline-offset-4 hover:underline">Join the waitlist</a>
           </p>
         </div>

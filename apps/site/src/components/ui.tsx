@@ -1,6 +1,7 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { Add01Icon, ArrowRight01Icon } from "@hugeicons/core-free-icons";
 import {
+  siApple,
   siAirbnb,
   siAirindia,
   siAirtel,
@@ -28,6 +29,19 @@ import { SUPPORT_EMAIL } from "@/seo";
 /** The brand sky behind heroes and CTAs. */
 export function Sky({ solid, className = "" }: { solid?: boolean; className?: string }) {
   return <div aria-hidden className={`sky ${className}`} data-solid={solid || undefined} />;
+}
+
+/**
+ * Apple's logo (the bitten-apple silhouette, from Simple Icons), for marking
+ * the Mac. Inherits the text colour; nudged up a hair so it sits on the
+ * text's cap height the way macOS download buttons draw it.
+ */
+export function AppleLogo({ className = "size-4" }: { className?: string }) {
+  return (
+    <svg viewBox="0 0 24 24" className={`flex-none -translate-y-px ${className}`} fill="currentColor" role="img" aria-label="Mac">
+      <path d={siApple.path} />
+    </svg>
+  );
 }
 
 /** India's flag at its true 3:2 proportions, with the 24-spoke chakra. */
