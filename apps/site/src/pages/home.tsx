@@ -1,7 +1,5 @@
 import { lazy, Suspense } from "react";
-import {
-  ArrowRight01Icon,
-} from "@hugeicons/core-free-icons";
+import { ArrowRight01Icon, GridViewIcon, Task01Icon } from "@hugeicons/core-free-icons";
 import { Icon } from "@/components/icon";
 import { Bento } from "@/components/bento";
 import { PrivacySection } from "@/components/privacy";
@@ -51,12 +49,12 @@ function Hero() {
   return (
     <section className="relative overflow-hidden pt-[76px]">
       <Sky />
-      <div className="relative mx-auto grid max-w-5xl justify-items-center px-5 pt-12 text-center sm:px-8 sm:pt-16">
+      <div className="relative mx-auto grid max-w-6xl justify-items-center px-5 pt-12 text-center sm:px-8 sm:pt-16">
         <Announce href="/download" tag={<><IndiaFlag /> Made for India</>}>
           Early access for Mac
         </Announce>
-        <h1 className="display mt-7 max-w-4xl text-[42px] sm:text-[72px]">
-          <span className="block text-balance">The brand has a support team.</span>
+        <h1 className="display mt-7 text-[clamp(36px,6.2vw,68px)]">
+          <span className="block text-balance sm:whitespace-nowrap">The brand has a support team.</span>
           <span className="block">Now you do too.</span>
         </h1>
         <p className="mt-5 max-w-xl text-[17px] leading-relaxed text-balance text-ink-soft sm:text-[19px]">
@@ -91,7 +89,7 @@ function Hero() {
 function Features() {
   return (
     <section id="features" className="mx-auto max-w-6xl px-5 pt-28 sm:px-8">
-      <SectionHead center eyebrow="What Reco does" title="Everything you'd do, without the hours on hold" />
+      <SectionHead center icon={Task01Icon} eyebrow="What Reco does" title="Everything you'd do, without the hours on hold" />
       <Bento />
     </section>
   );
@@ -100,7 +98,7 @@ function Features() {
 function UseCases() {
   return (
     <section className="mx-auto max-w-6xl px-5 pt-28 sm:px-8">
-      <SectionHead center eyebrow="Use cases" title="One agent for every “please refund me”" />
+      <SectionHead center icon={GridViewIcon} eyebrow="Use cases" title="One agent for every “please refund me”" />
       <div className="mt-12">
         <UseCaseTabs />
       </div>

@@ -200,32 +200,44 @@
     color: var(--color-muted);
   }
 
+  /* Headings are Inter like everything else; only the Reco wordmark is serif.
+     Large Inter wants tighter tracking and a firmer line height. */
   .display {
-    font-family: var(--font-serif);
-    font-optical-sizing: auto;
+    font-family: var(--font-sans);
     font-weight: 600;
-    letter-spacing: -0.028em;
-    line-height: 1.02;
+    letter-spacing: -0.045em;
+    line-height: 1.04;
     text-wrap: balance;
   }
   .heading {
-    font-family: var(--font-serif);
-    font-optical-sizing: auto;
+    font-family: var(--font-sans);
     font-weight: 600;
-    letter-spacing: -0.022em;
-    line-height: 1.08;
+    letter-spacing: -0.035em;
+    line-height: 1.1;
     text-wrap: balance;
   }
 
   /* FAQ: one soft card per question, no rules between them; opens smoothly */
   .faq {
+    border: 1px solid transparent;
     border-radius: 1.375rem;
-    background: rgb(255 255 255 / 0.55);
-    box-shadow: 0 0 0 1px rgb(31 29 26 / 0.05);
+    background:
+      linear-gradient(rgb(255 255 255 / 0.6), rgb(255 255 255 / 0.6)) padding-box,
+      linear-gradient(rgb(31 29 26 / 0.05), rgb(31 29 26 / 0.05)) border-box;
     transition: background 0.3s ease, box-shadow 0.3s ease;
   }
-  .faq:hover { background: rgb(255 255 255 / 0.85); }
-  .faq[open] { background: #fff; box-shadow: 0 0 0 1px rgb(31 29 26 / 0.05), 0 18px 40px -24px rgb(60 50 120 / 0.25); }
+  .faq:hover {
+    background:
+      linear-gradient(rgb(255 255 255 / 0.85), rgb(255 255 255 / 0.85)) padding-box,
+      linear-gradient(rgb(31 29 26 / 0.07), rgb(31 29 26 / 0.07)) border-box;
+  }
+  /* Open: the same white card, edged in the brand gradient */
+  .faq[open] {
+    background:
+      linear-gradient(#fff, #fff) padding-box,
+      linear-gradient(120deg, #ffcfa8, #b3aefa 50%, #9fdcee) border-box;
+    box-shadow: 0 18px 40px -26px rgb(60 50 120 / 0.3);
+  }
   .faq::details-content {
     block-size: 0;
     overflow: hidden;
@@ -243,9 +255,8 @@
     list-style: none;
   }
   .faq summary::-webkit-details-marker { display: none; }
-  .faq .faq-icon { background: var(--color-sand); transition: transform 0.4s cubic-bezier(.22, 1, .36, 1), background 0.3s ease; }
-  .faq[open] .faq-icon { transform: rotate(45deg); background: var(--color-ink); }
-  .faq[open] .faq-icon svg { color: #fff; }
+  .faq .faq-icon { background: var(--color-sand); color: var(--color-ink-soft); transition: transform 0.4s cubic-bezier(.22, 1, .36, 1), background 0.3s ease, color 0.3s ease; }
+  .faq[open] .faq-icon { transform: rotate(45deg); background: linear-gradient(135deg, #f7a97a, #8f8cff 55%, #5bc6e4); color: #fff; }
   .faq p { padding: 0 4.5rem 1.375rem 1.5rem; color: var(--color-ink-soft); line-height: 1.7; }
 
   .marquee-mask {
@@ -256,13 +267,12 @@
 /* Long-form text on the legal pages */
 .prose-reco :where(h2) {
   margin: 2.75rem 0 0.75rem;
-  font-family: var(--font-serif);
-  font-size: 1.5rem;
+  font-size: 1.375rem;
   font-weight: 600;
-  letter-spacing: -0.015em;
+  letter-spacing: -0.02em;
 }
 .prose-reco :where(p, li) { color: var(--color-ink-soft); line-height: 1.75; }
-.prose-reco :where(p + p, p + ul, ul + p) { margin-top: 0.875rem; }
+.prose-reco :where(p + p, p + ul, ul + p, dl + p) { margin-top: 0.875rem; }
 .prose-reco :where(ul) { margin-top: 0.75rem; padding-left: 1.25rem; list-style: disc; display: grid; gap: 0.5rem; }
 .prose-reco :where(a) { color: var(--color-accent); text-underline-offset: 3px; }
 .prose-reco :where(a):hover { text-decoration: underline; }

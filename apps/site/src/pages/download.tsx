@@ -40,7 +40,7 @@ export function DownloadPage() {
         <ol className="mt-12 grid gap-4 sm:grid-cols-3">
           {STEPS.map((s, i) => (
             <li key={s.title} className="rounded-[24px] bg-white/70 p-7 shadow-[0_0_0_1px_rgb(31_29_26/0.05)]">
-              <span className="font-serif text-[40px] leading-none font-semibold text-accent/25">{i + 1}</span>
+              <span className="text-[40px] leading-none font-semibold tracking-[-0.04em] text-accent/25">{i + 1}</span>
               <h3 className="mt-4 text-[17px] font-semibold">{s.title}</h3>
               <p className="mt-2 text-[14px] leading-relaxed text-ink-soft">{s.body}</p>
             </li>

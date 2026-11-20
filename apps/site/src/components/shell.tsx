@@ -97,22 +97,13 @@ function Footer() {
             </nav>
           ))}
         </div>
-        <div className="mt-16 flex flex-col gap-4 text-[15px] text-muted sm:flex-row sm:items-center sm:justify-between">
-          <p className="flex items-center gap-3">
-            <span>© {__BUILD_YEAR__}</span>
-            <span aria-hidden className="h-4 w-px bg-sand-2" />
-            <span className="inline-flex items-center gap-2">
-              Made in India <IndiaFlag />
-            </span>
-          </p>
-          <p className="inline-flex items-center gap-2 text-ok">
-            <span className="relative flex size-2">
-              <span className="absolute inset-0 animate-ping rounded-full bg-ok/50" />
-              <span className="relative size-2 rounded-full bg-ok" />
-            </span>
-            Early access open
-          </p>
-        </div>
+        <p className="mt-16 flex items-center gap-2.5 text-[15px] text-muted sm:justify-end">
+          <span>© {__BUILD_YEAR__}</span>
+          <span aria-hidden>·</span>
+          <span className="inline-flex items-center gap-2">
+            Made in India <IndiaFlag />
+          </span>
+        </p>
       </div>
       {/* The wordmark, pressed into the paper and cut by the page's edge */}
       <div aria-hidden className="mx-auto mt-14 max-w-6xl select-none px-5 sm:px-8">

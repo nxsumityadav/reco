@@ -1,173 +1,162 @@
 import type { ReactNode } from "react";
+import { Tick02Icon } from "@hugeicons/core-free-icons";
+import { Icon } from "@/components/icon";
+import { Sky } from "@/components/ui";
 import { SUPPORT_EMAIL } from "@/lib";
 
 const UPDATED = "20 November 2026";
 const Mail = () => <a href={`mailto:${SUPPORT_EMAIL}`}>{SUPPORT_EMAIL}</a>;
 
-function Legal({ title, children }: { title: string; children: ReactNode }) {
+function Legal({ title, intro, summary, children }: { title: string; intro: string; summary: string[]; children: ReactNode }) {
   return (
-    <article className="prose-reco mx-auto max-w-2xl px-5 pt-[150px] sm:px-8 sm:pt-[180px]">
-      <h1 className="display text-[44px] sm:text-[56px]">{title}</h1>
-      <p className="mt-3 text-[14px]">Last updated {UPDATED}</p>
-      {children}
-    </article>
+    <>
+      <section className="relative overflow-hidden pt-[76px]">
+        <Sky />
+        <div className="relative mx-auto grid max-w-3xl justify-items-center px-5 pt-14 pb-4 text-center sm:px-8 sm:pt-20">
+          <p className="pill pl-3.5">Last updated {UPDATED}</p>
+          <h1 className="display mt-7 text-[40px] sm:text-[56px]">{title}</h1>
+          <p className="mt-5 max-w-xl text-[17px] leading-relaxed text-ink-soft">{intro}</p>
+        </div>
+      </section>
+
+      <div className="mx-auto max-w-2xl px-5 pt-10 sm:px-8">
+        <div className="rounded-[28px] bg-white p-6 shadow-[0_0_0_1px_rgb(31_29_26/0.05)] sm:p-8">
+          <p className="text-[13px] font-semibold tracking-wide text-muted uppercase">The short version</p>
+          <ul className="mt-5 grid gap-3.5">
+            {summary.map((t) => (
+              <li key={t} className="flex items-start gap-3 text-[15.5px] leading-snug text-ink">
+                <span className="mt-px inline-flex size-[22px] flex-none items-center justify-center rounded-full bg-ok-soft text-ok">
+                  <Icon icon={Tick02Icon} className="size-3.5" strokeWidth={2.6} />
+                </span>
+                {t}
+              </li>
+            ))}
+          </ul>
+        </div>
+        <article className="prose-reco pb-4">{children}</article>
+      </div>
+    </>
   );
 }
 
 const PROCESSORS: [string, string][] = [
-  ["Supabase", "Reco Cloud accounts and the database that holds synced cases and chats."],
-  ["Trigger.dev", "Running Reco Cloud cases in the background, so they keep going 24/7."],
-  ["Sarvam, or the AI provider you pick", "The AI model. It receives the case text it needs to write messages and decide next steps."],
-  ["Composio", "Connecting your apps, such as Gmail, X, LinkedIn and Google Drive, and acting in them when you approve."],
-  ["Steel", "The cloud browser Reco uses to fill web forms and portals."],
-  ["TinyFish", "Web search, to look up brand policies, contacts and rules."],
-  ["Vercel and Upstash", "Hosting this website, and storing the waitlist (Upstash Redis)."],
-  ["GitHub", "App downloads and update checks."],
+  ["Supabase", "Accounts, and the database for synced cases and chats"],
+  ["Trigger.dev", "Running Reco Cloud cases in the background, 24/7"],
+  ["Sarvam, or the AI you pick", "The AI model. Sees the case text it needs to write and decide next steps"],
+  ["Composio", "Connecting your apps (Gmail, X, LinkedIn, Google Drive) and acting in them when you approve"],
+  ["Steel", "The cloud browser that fills web forms and portals"],
+  ["TinyFish", "Web search for brand policies, contacts and rules"],
+  ["Vercel and Upstash", "Hosting this website and storing the waitlist"],
+  ["GitHub", "App downloads and update checks"],
 ];
 
 export function Privacy() {
   return (
-    <Legal title="Privacy Policy">
-      <p className="mt-8">
-        Reco is a personal agent that helps you get refunds, warranties, cancellations and compensation from brands. This
-        policy explains what data Reco handles, where it goes, and how you stay in control. It covers the Reco Mac app, Reco
-        Cloud and this website.
-      </p>
-      <ul>
-        <li>We never sell your data, show you ads, or use your cases to train AI models.</li>
-        <li>Your files are never stored on Reco's servers.</li>
-        <li>Your phone number, address and PIN code are never shown to the AI.</li>
-        <li>Nothing is sent to a brand without your approval, unless you choose to give Reco more freedom.</li>
-      </ul>
-
+    <Legal
+      title="Privacy Policy"
+      intro="What Reco handles, where it goes, and how you stay in control. Covers the Mac app, Reco Cloud and this website."
+      summary={[
+        "We never sell your data, show ads, or train AI on your cases",
+        "Your files are never stored on Reco's servers",
+        "Your phone, address and PIN are never shown to the AI",
+        "Nothing goes to a brand without your approval, unless you allow it",
+        "You can delete everything, any time, from Settings",
+      ]}
+    >
       <h2>Two ways to use Reco</h2>
       <p>
-        <strong>Reco Cloud.</strong> You sign in with an account. Your cases and chats sync to Reco's database so they're
-        there on any Mac, and cases can keep running 24/7 in the cloud, even with your laptop closed. Reco Cloud uses
-        Reco's own keys for the AI model (Sarvam, with a daily usage limit), for connecting your apps (Composio), for the
-        cloud browser (Steel) and for web search (TinyFish). Those providers act as our processors, listed below.
+        <strong>Reco Cloud.</strong> Sign in with an account. Your cases and chats sync to Reco's database, so they're on
+        any Mac and can keep running 24/7 with your laptop closed. Reco Cloud uses our own keys for the AI model and the
+        services below, which act as our processors.
       </p>
       <p>
-        <strong>Your own keys.</strong> You add your own AI and service keys, and everything runs on your Mac. Your cases,
-        chats and memory stay on your computer. Your keys are stored encrypted on your Mac (AES-256-GCM, tied to that
-        Mac), and calls go straight from your Mac to the providers you chose, under their own privacy terms.
+        <strong>Your own keys.</strong> Everything runs on your Mac. Cases, chats and memory stay on your computer. Your
+        keys are encrypted on your Mac (AES-256-GCM, tied to that Mac), and requests go straight to the providers you chose.
       </p>
 
-      <h2>What Reco collects</h2>
+      <h2>What Reco keeps</h2>
       <ul>
         <li>
-          <strong>Account.</strong> With Reco Cloud, your email address and sign-in details, held by Supabase.
+          <strong>Account:</strong> your email and sign-in details (Reco Cloud only).
         </li>
         <li>
-          <strong>Cases and chats.</strong> What you tell Reco about a problem, the messages it drafts and sends, replies
-          from brands, and the case timeline. With Reco Cloud these sync to Reco's database; with your own keys they stay on
-          your Mac.
+          <strong>Cases and chats:</strong> what you tell Reco, what it sends, and the replies brands send back.
         </li>
         <li>
-          <strong>Memory.</strong> Things you ask Reco to remember, such as your usual brands or preferences, stored the
-          same way as your cases.
+          <strong>Memory:</strong> things you ask Reco to remember, like your usual brands.
         </li>
         <li>
-          <strong>Private details.</strong> Your phone number, address and PIN code, kept encrypted in a vault. The AI only
-          ever sees placeholders like {"{{vault.phone}}"}; Reco fills in the real values only when an approved email or form
-          is actually sent.
+          <strong>Private details:</strong> phone, address and PIN, encrypted in a vault. The AI only sees placeholders such
+          as {"{{vault.phone}}"}; the real values are filled in as an approved message is sent.
         </li>
       </ul>
 
       <h2>Your files</h2>
       <p>
-        Invoices, photos and documents are never stored on Reco's servers. If you connect a storage app such as Google
-        Drive (through Composio), case files are saved there, in your own account, and Reco keeps only links to them.
-        Otherwise your files stay on your Mac. When the AI needs to read a file to work on a case, the relevant contents
-        are sent to the AI provider for that task.
+        Invoices, photos and documents never go to Reco's servers. Connect Google Drive and they're saved in your own Drive,
+        with Reco keeping only links; otherwise they stay on your Mac. When the AI reads a file for a task, it sees that
+        file's contents.
       </p>
 
       <h2>Connected apps</h2>
       <p>
-        When you connect Gmail, X, LinkedIn or another app, you sign in with that app through Composio's OAuth screen. Reco
-        never sees or stores your app passwords. You can disconnect any app at any time in Reco or in the app's own
-        security settings.
+        You connect Gmail, X or LinkedIn through their own sign-in screen. Reco never sees your passwords, and you can
+        disconnect any app at any time.
       </p>
 
       <h2>Who processes your data</h2>
-      <p>
-        Reco relies on these third-party processors. Each receives only what it needs for its job and handles it under its
-        own security and privacy terms. Some of them process data outside India.
-      </p>
-      <ul>
+      <p>Each gets only what it needs, under its own security terms. Some process data outside India.</p>
+      <dl className="mt-5 grid gap-2">
         {PROCESSORS.map(([name, purpose]) => (
-          <li key={name}>
-            <strong>{name}.</strong> {purpose}
-          </li>
+          <div key={name} className="grid gap-1 rounded-[18px] bg-white px-5 py-4 shadow-[0_0_0_1px_rgb(31_29_26/0.05)] sm:grid-cols-[180px_1fr] sm:gap-4">
+            <dt className="text-[15px] font-semibold text-ink">{name}</dt>
+            <dd className="text-[15px] leading-relaxed text-ink-soft">{purpose}</dd>
+          </div>
         ))}
-      </ul>
-      <p>
-        Brands and sites receive the emails, posts and forms you approve. Public posts on X or LinkedIn are public.
-      </p>
+      </dl>
+      <p>Brands receive the messages and forms you approve. Public posts are public.</p>
 
-      <h2>How we keep it safe</h2>
+      <h2>Keeping it safe</h2>
       <ul>
-        <li>Data travels over encrypted connections (HTTPS).</li>
-        <li>Keys you bring are encrypted on your Mac and never sent to Reco.</li>
-        <li>Private details are encrypted and kept out of the AI's view.</li>
+        <li>Encrypted connections (HTTPS) everywhere.</li>
+        <li>Your own keys stay encrypted on your Mac and are never sent to Reco.</li>
         <li>Every outgoing message waits for your approval by default.</li>
-        <li>Reco's code is open source, so anyone can check how it handles data.</li>
+        <li>The code is open source, so anyone can check it.</li>
       </ul>
-      <p>
-        No system is perfectly secure. If we learn of a breach that affects you, we'll tell you and the authorities as the
-        law requires.
-      </p>
+      <p>If a breach ever affects you, we'll tell you and the authorities as the law requires.</p>
 
       <h2>Deleting your data</h2>
-      <p>In the app, go to Settings, then Privacy:</p>
+      <p>In the app, open Settings, then Privacy:</p>
       <ul>
         <li>
-          <strong>Delete all data</strong> removes your cases, files Reco saved, and memory.
+          <strong>Delete all data</strong> removes your cases, saved files and memory.
         </li>
         <li>
           <strong>Delete account</strong> removes everything, including your keys and your Reco Cloud account.
         </li>
       </ul>
       <p>
-        Both ask you to confirm first. Files in a storage app you connected stay in your own account until you delete them
-        there. You can also write to <Mail /> and we'll delete your data for you.
+        Both ask you to confirm. Files in your own Drive stay there until you delete them. Or write to <Mail /> and we'll do
+        it for you.
       </p>
 
       <h2>Your rights</h2>
       <p>
-        Under India's Digital Personal Data Protection Act, 2023, you can ask to see the personal data we hold about you,
-        correct it, or have it erased, and you can raise a grievance about how we handle it. Write to <Mail />; we aim to
-        reply within 30 days. If you're not satisfied, you can take a complaint to the Data Protection Board of India.
+        Under India's Digital Personal Data Protection Act, 2023, you can see, correct or erase your data, and raise a
+        grievance. Write to <Mail />; we reply within 30 days. You can also go to the Data Protection Board of India.
       </p>
 
       <h2>This website</h2>
-      <ul>
-        <li>
-          <strong>Waitlist.</strong> If you join, we store your email and the time you joined (with Upstash, via Vercel). We
-          use it only to send your invite and occasional updates, and every email lets you opt out.
-        </li>
-        <li>
-          <strong>Invite codes.</strong> We check the code and count how often each is used. We don't link codes to you.
-        </li>
-        <li>
-          <strong>Abuse protection.</strong> Your IP address is used briefly to limit repeated requests, then expires within
-          an hour. Vercel keeps short-lived request logs, like most hosts.
-        </li>
-        <li>No ads, tracking pixels, third-party analytics or cookies on this site.</li>
-      </ul>
-
-      <h2>Children</h2>
-      <p>Reco isn't meant for anyone under 18, and we don't knowingly collect their data.</p>
-
-      <h2>Changes</h2>
       <p>
-        If this policy changes in a way that matters, we'll update the date above and tell you in the app or by email before
-        the change applies.
+        If you join the waitlist we keep your email and join date, only to send your invite and the odd update. Invite codes
+        are counted, not linked to you. Your IP is used for under an hour to stop abuse. No ads, trackers, analytics or
+        cookies.
       </p>
 
-      <h2>Contact</h2>
+      <h2>Children, changes and contact</h2>
       <p>
-        For privacy or security questions, requests or grievances: <Mail />.
+        Reco is for people 18 and over. If this policy changes in a way that matters, we'll update the date and tell you
+        first. Questions, requests or grievances: <Mail />.
       </p>
     </Legal>
   );
@@ -175,74 +164,60 @@ export function Privacy() {
 
 export function Terms() {
   return (
-    <Legal title="Terms and Conditions">
-      <p className="mt-8">
-        These terms apply when you use this website or the Reco app. By using either, you agree to them. If you don't agree,
-        please don't use Reco.
-      </p>
-
+    <Legal
+      title="Terms and Conditions"
+      intro="The rules for using the Reco website, Mac app and Reco Cloud. Plain words, no tricks."
+      summary={[
+        "You approve what Reco sends, and you're responsible for it",
+        "Use it only for genuine complaints about your own purchases",
+        "Reco helps you; it isn't a lawyer and can't guarantee results",
+        "Reco Cloud includes AI use up to a daily limit",
+        "Indian law applies",
+      ]}
+    >
       <h2>Early access</h2>
       <p>
-        Reco is in early testing. Invites are personal; please don't share your code publicly. Features may change, break or
-        be removed, and we may end early access at any time.
+        Reco is in early testing. Invite codes are personal, so please don't share them publicly. Features may change or be
+        removed, and early access may end.
       </p>
 
       <h2>Accounts and Reco Cloud</h2>
       <p>
-        Reco Cloud needs an account; keep your sign-in details safe and tell us if you think someone else is using it.
-        Reco Cloud includes AI usage up to a daily limit, which may change as we learn what's fair. You can also use Reco
-        with your own keys, in which case the providers you choose bill you directly. We may suspend accounts that break
-        these terms or put others at risk.
+        Keep your sign-in safe and tell us if someone else may be using it. Reco Cloud includes AI use up to a daily limit,
+        which may change. With your own keys, those providers bill you directly. We may suspend accounts that break these
+        terms or put others at risk.
       </p>
 
-      <h2>What Reco does, and what you're responsible for</h2>
+      <h2>Using Reco fairly</h2>
       <ul>
-        <li>
-          Reco drafts and, with your approval, sends messages, posts and forms on your behalf. You decide what's sent, and you
-          are responsible for what you approve.
-        </li>
-        <li>
-          Only use Reco for genuine complaints about your own purchases or accounts. Don't use it to make false claims,
-          harass people, impersonate anyone, spam, or break any law or a platform's rules.
-        </li>
-        <li>
-          You're responsible for the accounts and API keys you connect, and for any charges from providers you use with your
-          own keys.
-        </li>
-        <li>
-          Reco works through third-party services (listed in our <a href="/privacy">Privacy Policy</a>). Their availability
-          and terms are outside our control.
-        </li>
+        <li>Reco drafts and, with your approval, sends messages, posts and forms for you. You're responsible for what you approve.</li>
+        <li>Only use it for genuine complaints about your own purchases or accounts.</li>
+        <li>No false claims, harassment, impersonation, spam, or breaking any law or platform rule. Reco refuses these too.</li>
+        <li>You're responsible for the accounts and keys you connect.</li>
       </ul>
 
-      <h2>No legal advice, no guaranteed outcome</h2>
+      <h2>No legal advice, no guarantees</h2>
       <p>
-        Reco is a tool, not a lawyer. It can be wrong about a policy, a law or a deadline, so check anything important. We
-        can't promise that a brand will refund, repair, replace or reply.
+        Reco is a tool, not a lawyer. It can be wrong about a policy, law or deadline, so check anything important. We can't
+        promise a brand will refund, repair, replace or reply.
       </p>
 
-      <h2>Brands</h2>
+      <h2>Third parties and brands</h2>
       <p>
-        Brand names and logos shown on this site and in the app belong to their owners. Reco isn't affiliated with, endorsed
-        by or acting for any of them.
+        Reco works through third-party services (see the <a href="/privacy">Privacy Policy</a>); their availability is
+        outside our control. Brand names and logos belong to their owners, and Reco isn't affiliated with any of them.
       </p>
 
       <h2>The software</h2>
       <p>
-        Reco is provided as is, without warranties of any kind. Its source code is published under its own licence, which
-        governs copying and modifying it. To the extent the law allows, we aren't liable for indirect or consequential
-        losses, or for losses caused by messages you approved or by third-party services.
+        Reco is provided as is. Its source code is published under its own licence. As far as the law allows, we aren't
+        liable for indirect losses, or for losses from messages you approved or from third-party services.
       </p>
 
-      <h2>Changes and law</h2>
+      <h2>Changes, law and contact</h2>
       <p>
-        We may update these terms; the date above shows the latest version. These terms are governed by the laws of India,
-        and disputes go to the courts of India.
-      </p>
-
-      <h2>Contact</h2>
-      <p>
-        <Mail />
+        We may update these terms; the date above shows the latest version. Indian law applies, and disputes go to the
+        courts of India. Contact: <Mail />.
       </p>
     </Legal>
   );

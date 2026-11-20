@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactNode } from "react";
-import { Add01Icon, ArrowRight01Icon } from "@hugeicons/core-free-icons";
+import { Add01Icon, ArrowRight01Icon, HelpCircleIcon } from "@hugeicons/core-free-icons";
 import {
   siApple,
   siAirbnb,
@@ -22,7 +22,7 @@ import {
   siZomato,
   type SimpleIcon,
 } from "simple-icons";
-import { Icon } from "@/components/icon";
+import { Icon, type IconData } from "@/components/icon";
 import { WaitlistForm } from "@/components/forms";
 import { SUPPORT_EMAIL } from "@/seo";
 
@@ -76,10 +76,22 @@ export function Announce({ href, tag, children }: { href: string; tag: ReactNode
   );
 }
 
-export function SectionHead({ eyebrow, title, sub, center }: { eyebrow?: string; title: ReactNode; sub?: ReactNode; center?: boolean }) {
+/** A section label as a chip with its icon, matching the privacy section's. */
+export function EyebrowChip({ icon, children }: { icon: IconData; children: ReactNode }) {
+  return (
+    <p className="inline-flex w-fit items-center gap-2 rounded-full bg-white/75 py-1.5 pr-3.5 pl-1.5 text-[14px] font-medium text-ink-soft shadow-[0_0_0_1px_rgb(31_29_26/0.06)] backdrop-blur">
+      <span className="inline-flex size-6 items-center justify-center rounded-full bg-gradient-to-br from-[#fff1e4] via-[#efeaff] to-[#e2f4fa] text-accent shadow-[inset_0_0_0_1px_rgb(80_72_229/0.12)]">
+        <Icon icon={icon} className="size-[14px]" strokeWidth={1.9} />
+      </span>
+      {children}
+    </p>
+  );
+}
+
+export function SectionHead({ eyebrow, icon, title, sub, center }: { eyebrow?: string; icon?: IconData; title: ReactNode; sub?: ReactNode; center?: boolean }) {
   return (
     <div className={`grid gap-4 ${center ? "mx-auto max-w-2xl justify-items-center text-center" : "max-w-2xl"}`}>
-      {eyebrow && <p className="eyebrow">{eyebrow}</p>}
+      {eyebrow && (icon ? <EyebrowChip icon={icon}>{eyebrow}</EyebrowChip> : <p className="eyebrow">{eyebrow}</p>)}
       <h2 className="heading text-[34px] sm:text-[48px]">{title}</h2>
       {sub && <p className="text-[17px] leading-relaxed text-pretty text-ink-soft sm:text-[18px]">{sub}</p>}
     </div>
@@ -91,7 +103,7 @@ export function Faqs({ items, title = "Questions, answered" }: { items: { q: str
     <section aria-labelledby="faq" className="mx-auto max-w-6xl px-5 pt-28 sm:px-8">
       <div className="grid gap-10 lg:grid-cols-[1fr_1.6fr] lg:gap-16">
         <div className="grid content-start gap-4 lg:sticky lg:top-28">
-          <p className="eyebrow">FAQ</p>
+          <EyebrowChip icon={HelpCircleIcon}>FAQ</EyebrowChip>
           <h2 id="faq" className="heading text-[34px] sm:text-[48px]">
             {title}
           </h2>
@@ -109,7 +121,7 @@ export function Faqs({ items, title = "Questions, answered" }: { items: { q: str
               <summary>
                 <h3 className="text-[16px] font-medium sm:text-[17px]">{f.q}</h3>
                 <span className="faq-icon inline-flex size-8 flex-none items-center justify-center rounded-full">
-                  <Icon icon={Add01Icon} className="size-4 text-ink-soft" />
+                  <Icon icon={Add01Icon} className="size-4" strokeWidth={2} />
                 </span>
               </summary>
               <p className="text-[15px] sm:text-[16px]">{f.a}</p>
