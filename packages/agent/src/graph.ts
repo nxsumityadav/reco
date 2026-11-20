@@ -6,7 +6,7 @@ import { outgoingText } from "./guard";
 import { decide, type Decision, type ToolCallInfo } from "./policy";
 import { systemPrompt, untrusted } from "./prompt";
 import type { Services } from "./services";
-import { fillArgs, redact, type Vault } from "./vault";
+import { fillArgs, redact, vaultTokensIn, type Vault } from "./vault";
 import { wrapIfUntrusted, type GuardedTool } from "./tools";
 
 /** What the graph pauses with. The API turns these into Approvals / questions in the app. */
@@ -62,6 +62,11 @@ export interface BuildOptions {
   today?: () => string;
   /** Encrypted personal fields. Placeholders are filled inside tools; outputs are masked. */
   vault?: Vault;
+  /**
+   * A step needed vault values this run can't read (vault.elsewhere): the case should wait for the
+   * device that has them. The step is not run here.
+   */
+  onNeedsDevice?: (caseId: string, info: { tool: string; fields: string[] }) => Promise<void>;
 }
 
 const index_ = (m: { index: string; more: string[] }) =>
@@ -271,6 +276,19 @@ export function buildCaseGraph(o: BuildOptions) {
       if (p.d.kind === "deny") {
         reply(`Not done: ${p.d.reason}`);
         await o.services.events.log(state.caseId, "tool_denied", { tool: p.name, reason: p.d.reason });
+        continue;
+      }
+      // The vault's values are on another device (a cloud run while the Mac is off): this step
+      // waits for that device. A step that needs approval already paused above, and the Mac fills
+      // the values in when it resumes it; one that would run straight away waits here instead.
+      const needs = o.vault?.elsewhere ? vaultTokensIn(p.args) : [];
+      if (needs.length) {
+        reply(
+          `Not done here: this step uses the user's saved ${needs.join(", ").replace(/_/g, " ")}, which never leave ${o.vault!.elsewhere}. ` +
+            "Reco will take this step when the Mac is on. Don't look for the value another way and don't ask the user to type it; carry on with anything else, or stop here.",
+        );
+        await o.services.events.log(state.caseId, "needs_device", { tool: p.name, fields: needs });
+        await o.onNeedsDevice?.(state.caseId, { tool: p.name, fields: needs });
         continue;
       }
       let args = p.args;

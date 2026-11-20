@@ -8,8 +8,8 @@ export type { BrowserSession, CaseFileText, Services } from "./services";
 export { BRAND_SEED, checkContact, NATIONAL_CHANNELS, type BrandRecord } from "./brands";
 export { createSearch } from "./search";
 export { indexWith, mergeFacts, parseUpdates, reflect, type MemoryUpdate } from "./reflect";
-export { fillArgs, fillTokens, memoryVault, redact, VAULT_FIELDS, type Vault, type VaultField } from "./vault";
-export { builtInTools, composioTools, COMPOSIO_ACTIONS, loadEach, mcpTools, recipientsOf, type GuardedTool } from "./tools";
+export { fillArgs, fillTokens, memoryVault, redact, remoteVault, vaultTokensIn, VAULT_FIELDS, type Vault, type VaultField } from "./vault";
+export { builtInTools, composioTools, COMPOSIO_ACTIONS, COMPOSIO_SOON, composioSlugs, guardComposio, loadEach, mcpTools, proxyComposioTools, recipientsOf, type ComposioProxy, type GuardedTool } from "./tools";
 
 /** Postgres checkpointer on the same Supabase database (graph state per case thread). */
 export async function postgresCheckpointer(connectionString: string) {

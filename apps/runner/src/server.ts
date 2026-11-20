@@ -5,6 +5,7 @@ import { cors } from "hono/cors";
 import { streamSSE } from "hono/streaming";
 import { readFile } from "./understand";
 import type { Runner } from "./runs";
+import type { CloudLink } from "./cloud/link";
 import { seedMemory } from "./onboarding";
 import type { Settings, Store } from "./store";
 
@@ -14,7 +15,7 @@ type Listener = (e: { type: string; caseId?: string; text?: string }) => void;
  * The local API the desktop app talks to. Bound to 127.0.0.1 only, and every request needs the
  * per-launch token the app passed in, so other apps and websites on this Mac can't use it.
  */
-export function createServer(opts: { store: Store; runner: () => Runner; token: string; listeners: Set<Listener> }) {
+export function createServer(opts: { store: Store; runner: () => Runner; token: string; listeners: Set<Listener>; cloud?: CloudLink }) {
   const { store, token, listeners } = opts;
   const app = new Hono();
 
@@ -58,10 +59,14 @@ export function createServer(opts: { store: Store; runner: () => Runner; token: 
   app.patch("/settings", async (c) => c.json(store.saveSettings(await c.req.json())));
   // The app's Reco account session, for Reco Cloud. Held in memory, never written to disk.
   app.post("/cloud", async (c) => {
-    const b = (await c.req.json().catch(() => ({}))) as { url?: string; token?: string };
-    opts.runner().setCloud(b.url && b.token ? { url: String(b.url), token: String(b.token) } : null);
+    const b = (await c.req.json().catch(() => ({}))) as { url?: string; token?: string; anonKey?: string };
+    const s = b.url && b.token ? { url: String(b.url), token: String(b.token), ...(b.anonKey ? { anonKey: String(b.anonKey) } : {}) } : null;
+    if (opts.cloud) opts.cloud.set(s);
+    else opts.runner().setCloud(s);
     return c.json({ ok: true });
   });
+  // Reco 24/7: is this Mac signed in, and when did the cases last sync with the cloud.
+  app.get("/cloud", (c) => c.json(opts.cloud?.status() ?? { signedIn: false, sync: null }));
 
   // Finish onboarding: save the answers, then write what Reco learned to memory.
   app.post("/onboarding", async (c) => {

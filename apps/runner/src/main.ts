@@ -7,6 +7,7 @@
  *                    by the app and passed only through this process's environment
  */
 import { serve } from "@hono/node-server";
+import { CloudLink } from "./cloud/link";
 import { Runner, type Secrets } from "./runs";
 import { createServer } from "./server";
 import { Store } from "./store";
@@ -29,15 +30,22 @@ delete process.env.RECO_SECRETS; // don't leak to child processes
 
 const store = new Store(dataDir);
 const listeners = new Set<(e: { type: string; caseId?: string }) => void>();
-const runner = new Runner(store, secrets, (e) => listeners.forEach((l) => l(e)));
-const app = createServer({ store, runner: () => runner, token, listeners });
+const emit = (e: { type: string; caseId?: string }) => listeners.forEach((l) => l(e));
+// Reco Cloud: the signed-in session, its connectors, and the 24/7 sync (see cloud/link.ts).
+const cloud: CloudLink = new CloudLink({ store, runner: () => runner, vault: secrets.vault, emit });
+const runner = new Runner(store, secrets, emit, {
+  elsewhere: (id) => cloud.leased(id),
+  composioProxy: () => (cloud.status().signedIn ? cloud.composio : null),
+});
+const app = createServer({ store, runner: () => runner, token, listeners, cloud });
 
 serve({ fetch: app.fetch, hostname: "127.0.0.1", port }, (info) => {
   console.log(`reco-runner listening on http://127.0.0.1:${info.port}`);
 });
 
-// Scheduled checks while the Mac is awake.
-setInterval(() => runner.tick(), 60_000);
+// Scheduled checks while the Mac is awake. Sync first: the cloud may have worked a case while the
+// Mac slept, and a case a cloud run holds right now is left alone.
+setInterval(() => void cloud.cycle().finally(() => runner.tick()), 60_000);
 
 for (const sig of ["SIGINT", "SIGTERM"] as const) process.on(sig, () => process.exit(0));
 // When the app started us, exit as soon as it goes away (its pipe to our stdin closes).

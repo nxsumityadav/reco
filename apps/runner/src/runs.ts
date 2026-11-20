@@ -17,8 +17,12 @@ import {
   researchTool,
   memoryVault,
   mergeFacts,
+  proxyComposioTools,
   reflect,
+  type BrowserSession,
+  type ComposioProxy,
   type GuardedTool,
+  type Vault,
   type ModelConfig,
   type Pause,
   type Resume,
@@ -41,6 +45,27 @@ export interface Secrets {
 }
 
 export const LOCAL_USER = "reco-local-user";
+
+/** How a Runner is set up beyond the store and keys. The Mac uses the defaults; the cloud worker sets them. */
+export interface RunnerOptions {
+  /** Composio user id (the Supabase user id in the cloud). */
+  userId?: string;
+  /** The browser for a case. Default: the Mac's own Chrome through agent-browser, if installed. */
+  browser?: ((caseId: string, onPage: (url: string) => void) => BrowserSession) | null;
+  /** The vault. Default: the Mac's values from the Keychain (secrets.vault). */
+  vault?: Vault;
+  /** A case another device is working on right now (a cloud run's lease): inputs wait for it. */
+  elsewhere?: (caseId: string) => boolean;
+  /** Composio through Reco's server (Reco Cloud keys). Checked before the person's own key. */
+  composioProxy?: () => (ComposioProxy & ComposioAccounts) | null;
+}
+
+/** Connecting apps under Reco's Composio account (Reco Cloud keys). */
+export interface ComposioAccounts {
+  authorize(toolkit: string): Promise<{ id: string; redirectUrl: string | null }>;
+  connections(): Promise<{ id: string; toolkit: string; status: string }[]>;
+  disconnect(id: string): Promise<void>;
+}
 
 type Emit = (e: { type: "case" | "state" | "stream"; caseId?: string; text?: string }) => void;
 
@@ -161,12 +186,20 @@ export class Runner {
   }
   private composio: GuardedTool[] | null = null;
 
+  private userId: string;
   constructor(
     private store: Store,
     private secrets: Secrets,
     private emit: Emit,
+    private opts: RunnerOptions = {},
   ) {
     this.saver = new FileSaver(store.p("checkpoints.json"));
+    this.userId = opts.userId ?? LOCAL_USER;
+  }
+
+  /** The graph checkpointer, for the cloud sync (export and import a case's state). */
+  get checkpoints() {
+    return this.saver;
   }
 
   /** Mirror files that aren't in file storage yet. One pass at a time; errors wait for the next. */
@@ -219,7 +252,7 @@ export class Runner {
       models: this.secrets.models.map((m) => ({ provider: m.provider, model: m.model, label: m.label ?? m.provider })),
       services: Object.fromEntries(Object.entries(this.secrets.services).map(([k, v]) => [k, !!v])),
       vault: Object.keys(this.secrets.vault).filter((k) => this.secrets.vault[k as keyof Secrets["vault"]]),
-      browser: findAgentBrowser() ? "local" : null,
+      browser: this.opts.browser ? "cloud" : findAgentBrowser() ? "local" : null,
       search: this.searchProvider(),
       usage: this.store.usageToday(),
     };
@@ -261,7 +294,7 @@ export class Runner {
           const c = s.case(id)!;
           return {
             id,
-            userId: LOCAL_USER,
+            userId: this.userId,
             title: c.title,
             brand: c.brand,
             kind: c.kind,
@@ -310,7 +343,20 @@ export class Runner {
       events: { log: async (id, kind, body) => s.audit(id, kind, body) },
       search,
       reader: { read: readUrl },
-      browser: findAgentBrowser()
+      browser: this.opts.browser
+        ? {
+            start: async (id) => {
+              const row = s.push(id, { type: "browser", site: "", status: "live", steps: [] });
+              this.emit({ type: "case", caseId: id });
+              return this.opts.browser!(id, (url) => {
+                s.updateRow(id, row.id, { site: hostOf(url) } as Partial<ThreadRow>);
+                this.emit({ type: "case", caseId: id });
+              });
+            },
+          }
+        : this.opts.browser === null
+          ? null
+          : findAgentBrowser()
         ? {
             start: async (id) => {
               const row = s.push(id, { type: "browser", site: "", status: "live", steps: [] });
@@ -431,11 +477,12 @@ export class Runner {
   }
 
   private async tools(caseId: string, model?: ReturnType<typeof createModel>): Promise<GuardedTool[]> {
-    const scope = { userId: LOCAL_USER, caseId, services: this.services(caseId), browser: { session: null } };
+    const scope = { userId: this.userId, caseId, services: this.services(caseId), browser: { session: null } };
     const list = [...builtInTools(scope), this.caseTool(caseId), this.planStepTool(caseId), this.planHoldTool(caseId)];
-    if (this.secrets.services.composio) {
+    const proxy = this.composioViaReco();
+    if (proxy || this.secrets.services.composio) {
       try {
-        this.composio ??= await composioTools(this.secrets.services.composio, LOCAL_USER, this.store.p("files"));
+        this.composio ??= proxy ? await proxyComposioTools(proxy) : await composioTools(this.secrets.services.composio!, this.userId, this.store.p("files"));
         list.push(...this.composio);
       } catch (e) {
         this.store.push(caseId, { type: "notice", tone: "error", text: `Couldn't load your apps from Composio: ${(e as Error).message}` });
@@ -583,13 +630,26 @@ export class Runner {
   }
 
   // Reco Cloud: the signed-in person's session, handed over by the app. Kept in memory only.
-  private cloud: { url: string; token: string } | null = null;
-  setCloud(s: { url: string; token: string } | null) {
+  // The cloud worker sets its own service credential and the person it acts for in `headers`.
+  private cloud: { url: string; token: string; headers?: Record<string, string> } | null = null;
+  setCloud(s: { url: string; token: string; headers?: Record<string, string> } | null) {
+    const was = !!this.cloud;
     this.cloud = s && s.url && s.token ? s : null;
+    // Signing in or out changes whose apps Reco uses: load them again next run.
+    if (was !== !!this.cloud) this.composio = null;
   }
   /** Reco Cloud's model, reached through the reco-cloud function with the person's own token. */
   private cloudModelConfig(): ModelConfig | null {
-    return this.cloud ? { provider: "custom", model: "glm5.3-flash", apiKey: this.cloud.token, baseUrl: this.cloud.url } : null;
+    return this.cloud ? { provider: "custom", model: "glm5.3-flash", apiKey: this.cloud.token, baseUrl: this.cloud.url, headers: this.cloud.headers } : null;
+  }
+  /**
+   * Reco's own Composio (Reco Cloud keys) when that's on and there's a proxy: chosen in Settings →
+   * Connectors, or by default when the person has no Composio key of their own.
+   */
+  private composioViaReco() {
+    const mode = this.store.settings().keysMode;
+    const wanted = mode === "cloud" || (mode === undefined && !this.secrets.services.composio);
+    return wanted ? (this.opts.composioProxy?.() ?? null) : null;
   }
   private get onCloud() {
     return this.store.settings().modelsMode === "cloud";
@@ -783,25 +843,71 @@ export class Runner {
           continue;
         }
       }
-      if (c.status === "waiting" && c.nextCheckAt && c.nextCheckAt <= now && !this.running.has(c.id)) {
+      if (c.status === "waiting" && c.nextCheckAt && c.nextCheckAt <= now && !this.running.has(c.id) && !this.opts.elsewhere?.(c.id)) {
         this.store.patchCase(c.id, { nextCheckAt: undefined });
-        void this.run(c.id, {
-          message: c.goal
-            ? `Scheduled check, chasing the goal: ${c.goal}. See if the brand has replied: email, replies to your X posts and Reddit comments, and X DMs. Answer anything new in the same thread or conversation. If the goal is met, tell the user and ask them to confirm it's resolved. If not, take the next step toward it: continue the plan from its first unfinished step, follow up, switch channel or escalate if this route has stalled.`
-            : "Scheduled check: see if the brand has replied (email, replies to your posts, DMs), answer in the same thread, then continue the active plan from its first unfinished step.",
-        });
+        void this.run(c.id, { message: scheduledCheck(c) });
       }
     }
   }
 
+  /** Inputs that waited while a cloud run had the case: run them now that it's back. */
+  resumeWaiting(caseId: string) {
+    const q = this.queue.get(caseId);
+    if (!q?.length || this.running.has(caseId) || this.opts.elsewhere?.(caseId)) return;
+    const [next, ...rest] = q;
+    this.queue.set(caseId, rest);
+    void this.run(caseId, next);
+  }
+
+  /**
+   * The cloud worker's entry: one scheduled check of a case, awaited until the case is idle again
+   * (follow-up runs, queued inputs and background learning included). Returns what it ended as.
+   */
+  async chase(caseId: string, timeoutMs = 12 * 60_000): Promise<CaseRow | undefined> {
+    const c = this.store.case(caseId);
+    if (!c) return undefined;
+    this.store.patchCase(caseId, { nextCheckAt: undefined });
+    const done = this.run(caseId, { message: scheduledCheck(c) });
+    this.background(done);
+    await this.idle(caseId, timeoutMs);
+    return this.store.case(caseId);
+  }
+
+  // Work that outlives a run's own promise (learning, follow-up runs), so chase() can wait for it.
+  private pending = new Set<Promise<unknown>>();
+  private background(p: Promise<unknown>) {
+    const t = p.catch(() => {}).finally(() => this.pending.delete(t));
+    this.pending.add(t);
+  }
+  private async idle(caseId: string, timeoutMs: number) {
+    const until = Date.now() + timeoutMs;
+    // A run starts its follow-up synchronously from its finally block, so "not running and nothing
+    // pending" twice in a row means the case is really done.
+    let quiet = 0;
+    while (Date.now() < until && quiet < 2) {
+      if (this.pending.size) await Promise.race([Promise.all(this.pending), new Promise((r) => setTimeout(r, 1000))]);
+      else await new Promise((r) => setTimeout(r, 50));
+      quiet = !this.running.has(caseId) && !this.pending.size && !this.queue.get(caseId)?.length ? quiet + 1 : 0;
+    }
+    if (quiet < 2) throw new Error("The cloud run took too long and was stopped.");
+  }
+
+  /** The vault this runner uses: the Mac's Keychain values, or the cloud's names-only stand-in. */
+  private get vault(): Vault {
+    return this.opts.vault ?? memoryVault(this.secrets.vault);
+  }
+
   private async run(caseId: string, input: { message: string } | { resume: Resume }) {
-    // Never drop an input: if this case is mid-run, it goes next.
-    if (this.running.has(caseId)) {
+    // Never drop an input: if this case is mid-run, it goes next. A case a cloud run is working
+    // on waits the same way, and carries on once that run hands it back (resumeWaiting).
+    if (this.running.has(caseId) || this.opts.elsewhere?.(caseId)) {
       this.queue.set(caseId, [...(this.queue.get(caseId) ?? []), input]);
       return;
     }
     const c = this.store.case(caseId);
     if (!c) return;
+    // This device has the vault: a step that waited for it can run now.
+    if (c.waitForMac && !this.vault.elsewhere) this.store.patchCase(caseId, { waitForMac: false });
     const model = this.model(c);
     if (!model) {
       this.store.push(caseId, {
@@ -826,8 +932,13 @@ export class Runner {
         tools: await this.tools(caseId, model),
         services: this.services(caseId),
         checkpointer: this.saver,
-        vault: memoryVault(this.secrets.vault),
+        vault: this.vault,
         testingLocks: true,
+        onNeedsDevice: async (id) => {
+          // Due at once, for the Mac: the cloud skips it while it waits, the Mac runs it when it's on.
+          this.store.patchCase(id, { waitForMac: true, nextCheckAt: new Date().toISOString() });
+          this.emit({ type: "state" });
+        },
       });
       const runKey = crypto.randomUUID();
       const cfg = { configurable: { thread_id: caseId, reco_run: runKey }, recursionLimit: 4 * MAX_MODEL_STEPS };
@@ -835,7 +946,7 @@ export class Runner {
       const payload =
         "resume" in input
           ? new Command({ resume: input.resume })
-          : { userId: LOCAL_USER, caseId, messages: [{ role: "user", content: input.message }] };
+          : { userId: this.userId, caseId, messages: [{ role: "user", content: input.message }] };
 
       // Stream the reply text to the app as it's written; Send now aborts the model call.
       const ac = new AbortController();
@@ -947,7 +1058,7 @@ export class Runner {
       // and no check-in booked: come back to it, so it keeps moving until the goal is met.
       if (!p && !followUp) this.keepChasing(caseId);
       // A finished step (not waiting on the user): learn from it, in the background.
-      if (!p && this.store.settings().memoryAuto) void this.learn(caseId, model, msgs);
+      if (!p && this.store.settings().memoryAuto) this.background(this.learn(caseId, model, msgs));
     } catch (e) {
       this.emit({ type: "stream", caseId, text: "" });
       // Send now stopped this run on purpose: no error. The cleanup below starts the next run
@@ -966,7 +1077,7 @@ export class Runner {
       this.emit({ type: "state" });
       this.emit({ type: "case", caseId });
       if (followUp) {
-        void this.run(caseId, followUp);
+        this.background(this.run(caseId, followUp));
         return;
       }
       this.aborts.delete(caseId);
@@ -976,7 +1087,7 @@ export class Runner {
       if (q?.length) {
         const [next, ...rest] = q;
         this.queue.set(caseId, rest);
-        void this.run(caseId, next);
+        this.background(this.run(caseId, next));
       }
     }
   }
@@ -1034,25 +1145,38 @@ export class Runner {
   }
 
   async connect(toolkit: string) {
+    const via = this.composioViaReco();
+    if (via) {
+      this.composio = null;
+      return via.authorize(toolkit);
+    }
     const key = this.secrets.services.composio;
     if (!key) throw new Error("Add your Composio key first");
     const { Composio } = await import("@composio/core");
     const composio = new Composio({ apiKey: key });
-    const req = await composio.toolkits.authorize(LOCAL_USER, toolkit);
+    const req = await composio.toolkits.authorize(this.userId, toolkit);
     this.composio = null; // reload tools after connecting
     return { id: req.id, redirectUrl: req.redirectUrl ?? null };
   }
 
   async connections() {
+    const via = this.composioViaReco();
+    if (via) return via.connections();
     const key = this.secrets.services.composio;
     if (!key) return [];
     const { Composio } = await import("@composio/core");
     const composio = new Composio({ apiKey: key });
-    const res = await composio.connectedAccounts.list({ userIds: [LOCAL_USER] });
+    const res = await composio.connectedAccounts.list({ userIds: [this.userId] });
     return (res.items ?? []).map((a) => ({ id: a.id, toolkit: a.toolkit?.slug ?? "", status: a.status }));
   }
 
   async disconnect(id: string) {
+    const via = this.composioViaReco();
+    if (via) {
+      await via.disconnect(id);
+      this.composio = null;
+      return;
+    }
     const key = this.secrets.services.composio;
     if (!key) return;
     const { Composio } = await import("@composio/core");
@@ -1093,6 +1217,13 @@ function friendlyError(msg: string) {
 }
 
 type PlanRow = Extract<ThreadRow, { type: "plan" }>;
+
+/** What a scheduled check asks the agent to do. */
+function scheduledCheck(c: CaseRow) {
+  return c.goal
+    ? `Scheduled check, chasing the goal: ${c.goal}. See if the brand has replied: email, replies to your X posts and Reddit comments, and X DMs. Answer anything new in the same thread or conversation. If the goal is met, tell the user and ask them to confirm it's resolved. If not, take the next step toward it: continue the plan from its first unfinished step, follow up, switch channel or escalate if this route has stalled.`
+    : "Scheduled check: see if the brand has replied (email, replies to your posts, DMs), answer in the same thread, then continue the active plan from its first unfinished step.";
+}
 
 /** How long an open case waits before Reco chases it again, when nothing else is booked. */
 const CHASE_HOURS = Math.max(Number(process.env.RECO_CHASE_HOURS) || 24, Number(process.env.RECO_FREE_CHECK_HOURS) || 6);
