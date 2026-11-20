@@ -11,6 +11,7 @@ import {
   costInr,
   createModel,
   createSearch,
+  recipientsOf,
   indexWith,
   MAX_MODEL_STEPS,
   researchTool,
@@ -101,6 +102,11 @@ const approvalTitle = (toolName: string) =>
     TWITTER_CREATION_OF_A_POST: "Post on X",
     LINKEDIN_CREATE_LINKED_IN_POST: "Post on LinkedIn",
     REDDIT_CREATE_REDDIT_POST: "Post on Reddit",
+    TWITTER_SEND_A_NEW_MESSAGE_TO_A_USER: "Send a DM on X",
+    TWITTER_SEND_DM_TO_CONVERSATION: "Reply by DM on X",
+    LINKEDIN_CREATE_COMMENT_ON_POST: "Comment on LinkedIn",
+    REDDIT_POST_REDDIT_COMMENT: "Reply on Reddit",
+    REDDIT_SEND_PRIVATE_MESSAGE: "Send a Reddit message",
     browser_submit: "Submit form",
     browser_upload: "Attach a file to the form",
     memory_write: "Save to memory",
@@ -682,9 +688,9 @@ export class Runner {
     const row = this.store.thread(caseId).find((r) => r.id === rowId);
     if (!row || row.type !== "approval" || row.status !== "pending") throw new Error("Nothing to approve");
     this.store.updateRow(caseId, rowId, { status: approved ? "approved" : "declined", ...(args ? { args } : {}) } as Partial<ThreadRow>);
-    // An approved email pins its recipients to the case, so follow-ups to them don't ask again.
-    if (approved && row.channel === "email") {
-      const to = [args?.recipient_email ?? row.args.recipient_email].filter(Boolean).map(String);
+    // An approved email or DM pins its recipients to the case, so follow-ups to them don't ask again.
+    const to = approved ? recipientsOf(row.tool, { ...row.args, ...(args ?? {}) }) : [];
+    if (to.length) {
       const c = this.store.case(caseId)!;
       this.store.patchCase(caseId, { allowedRecipients: [...new Set([...c.allowedRecipients, ...to])] });
     }
@@ -762,8 +768,8 @@ export class Runner {
         this.store.patchCase(c.id, { nextCheckAt: undefined });
         void this.run(c.id, {
           message: c.goal
-            ? `Scheduled check, chasing the goal: ${c.goal}. See if the brand has replied. If the goal is met, tell the user and ask them to confirm it's resolved. If not, take the next step toward it: continue the plan from its first unfinished step, follow up, switch channel or escalate if this route has stalled.`
-            : "Scheduled check: see if the brand has replied, then continue the active plan from its first unfinished step.",
+            ? `Scheduled check, chasing the goal: ${c.goal}. See if the brand has replied: email, replies to your public posts and comments, and DMs. Answer anything new in the same thread or conversation. If the goal is met, tell the user and ask them to confirm it's resolved. If not, take the next step toward it: continue the plan from its first unfinished step, follow up, switch channel or escalate if this route has stalled.`
+            : "Scheduled check: see if the brand has replied (email, replies to your posts, DMs), answer in the same thread, then continue the active plan from its first unfinished step.",
         });
       }
     }

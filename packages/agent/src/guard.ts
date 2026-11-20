@@ -31,6 +31,21 @@ export function screenOutgoing(text: string | undefined): string | null {
   if (IMPERSONATION.test(t)) return "This message speaks as a brand, a bank or an authority. Reco only writes as itself, on your behalf.";
   if (THREAT.test(t)) return "This message threatens someone. Reco keeps complaints firm and factual.";
   if (URGENT_LINK.test(t)) return "This message looks like a phishing notice (urgent warning plus a link). Reco won't send it.";
+  const shared = sharedSecret(text);
+  if (shared) return `This message would share ${shared}. Reco never sends that, whoever asks for it.`;
+  return null;
+}
+
+/** An OTP, PIN, CVV, card number, Aadhaar or PAN inside a message ("my OTP is 482913"). */
+function sharedSecret(text: string): string | null {
+  const t = lower(text);
+  if (/\b(otp|one[- ]time (password|code)|verification code|upi pin|mpin|atm pin|cvv|cvc)\b[^0-9\n]{0,24}\d{3,8}\b/.test(t)) return "a one-time code, PIN or CVV";
+  for (const m of text.matchAll(/(?:\d[ -]?){13,19}/g)) {
+    const d = m[0].replace(/[ -]/g, "");
+    if (d.length >= 13 && luhn(d)) return "a card number";
+  }
+  if (/\b[2-9]\d{3}[ -]?\d{4}[ -]?\d{4}\b/.test(text) && /\baadhaar\b/i.test(text)) return "an Aadhaar number";
+  if (/\b[A-Z]{5}\d{4}[A-Z]\b/.test(text) && /\bpan\b/i.test(text)) return "a PAN";
   return null;
 }
 

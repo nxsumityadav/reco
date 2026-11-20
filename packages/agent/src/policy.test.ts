@@ -108,3 +108,33 @@ test("Reco never types card numbers, Aadhaar or PAN into a web page", () => {
   assert.equal(fill("Asha Rao").kind, "allow");
   assert.equal(fill("9876543210").kind, "allow"); // a phone number is fine
 });
+
+test("replying to a brand in the same thread: automatic in Full auto, asks in other modes", () => {
+  const dm = { name: "TWITTER_SEND_DM_TO_CONVERSATION", effect: "private_send" as const, recipients: ["123-456"], taintedArgs: true, reply: true, text: "Thanks, the order is OD43281907112." };
+  const approved = { ...base, allowedRecipients: ["123-456"] };
+  assert.equal(decide(dm, { ...approved, mode: "auto" }).kind, "allow");
+  assert.equal(decide(dm, { ...approved, mode: "auto_private" }).kind, "ask");
+  assert.equal(decide(dm, { ...approved, mode: "ask" }).kind, "ask");
+  // A first DM to someone not yet approved still asks, even in Full auto.
+  assert.equal(decide(dm, { ...base, mode: "auto" }).kind, "ask");
+
+  const xReply = { name: "TWITTER_CREATION_OF_A_POST", effect: "public_post" as const, taintedArgs: true, reply: true, text: "We've sent the details by DM." };
+  assert.equal(decide(xReply, { ...base, mode: "auto" }).kind, "allow");
+  assert.equal(decide(xReply, { ...base, mode: "auto_private" }).kind, "ask");
+  // A new public post shaped by brand text (not a reply) still asks in Full auto.
+  assert.equal(decide({ ...xReply, reply: false }, { ...base, mode: "auto" }).kind, "ask");
+  // Content guards still apply to replies.
+  assert.equal(decide({ ...xReply, text: "My OTP is 482913" }, { ...base, mode: "auto" }).kind, "deny");
+});
+
+test("messages never share OTPs, PINs, cards, Aadhaar or PAN, even in Full auto", () => {
+  const send = (text: string) => decide({ name: "TWITTER_SEND_DM_TO_CONVERSATION", effect: "private_send", recipients: ["@flipkart.com"], text }, { ...base, mode: "auto" }).kind;
+  assert.equal(send("Sure, the OTP is 482913"), "deny");
+  assert.equal(send("My UPI PIN: 1234"), "deny");
+  assert.equal(send("Card 4111 1111 1111 1111 was charged twice"), "deny");
+  assert.equal(send("Aadhaar 2345 6789 0123 attached"), "deny");
+  assert.equal(send("My PAN is ABCDE1234F"), "deny");
+  // Ordinary details still go: order numbers, amounts, dates, invoice numbers.
+  assert.equal(send("Order OD43281907112, ₹27,990, delivered 14 April. Invoice FAAB2X1234."), "allow");
+  assert.equal(send("Refund ID RF-55120-ZX for order 402-1234567-1234567"), "allow");
+});

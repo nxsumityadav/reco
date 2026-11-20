@@ -18,6 +18,8 @@ export interface GuardedTool {
   target?: (args: Record<string, unknown>) => { recipients?: string[]; url?: string };
   /** Output comes from outside the user's own words and must be wrapped as untrusted. */
   untrustedOutput?: string;
+  /** True when this call answers inside an existing thread (a reply, a comment, a DM conversation). */
+  replyIn?: (args: Record<string, unknown>) => boolean;
 }
 
 /** Playbooks: next to the source in development, next to runner.mjs inside the app bundle. */
@@ -421,17 +423,58 @@ export function builtInTools(s: RunScope): GuardedTool[] {
  * Composio tools. We list the exact actions Reco may use and classify each one; anything
  * else the toolkit offers is not loaded.
  */
-export const COMPOSIO_ACTIONS: Record<string, { effect: Effect; to?: string }> = {
+export const COMPOSIO_ACTIONS: Record<string, { effect: Effect; to?: string; reply?: string }> = {
+  // Email
   GMAIL_FETCH_EMAILS: { effect: "read" },
   GMAIL_FETCH_MESSAGE_BY_THREAD_ID: { effect: "read" },
   GMAIL_GET_ATTACHMENT: { effect: "read" },
   GMAIL_SEND_EMAIL: { effect: "private_send", to: "recipient_email" },
-  GMAIL_REPLY_TO_THREAD: { effect: "private_send", to: "recipient_email" },
+  GMAIL_REPLY_TO_THREAD: { effect: "private_send", to: "recipient_email", reply: "thread_id" },
   GMAIL_CREATE_EMAIL_DRAFT: { effect: "draft" },
-  TWITTER_CREATION_OF_A_POST: { effect: "public_post" },
+  // X: posts, replies in a thread, mentions and DMs
+  TWITTER_CREATION_OF_A_POST: { effect: "public_post", reply: "reply_in_reply_to_tweet_id" },
+  TWITTER_GET_USER_MENTIONS: { effect: "read" },
+  TWITTER_RECENT_SEARCH: { effect: "read" },
+  TWITTER_POST_LOOKUP_BY_POST_ID: { effect: "read" },
+  TWITTER_GET_RECENT_DM_EVENTS: { effect: "read" },
+  TWITTER_GET_DM_CONVERSATION_EVENTS: { effect: "read" },
+  TWITTER_SEND_A_NEW_MESSAGE_TO_A_USER: { effect: "private_send", to: "participant_id" },
+  TWITTER_SEND_DM_TO_CONVERSATION: { effect: "private_send", to: "dm_conversation_id", reply: "dm_conversation_id" },
+  // LinkedIn: posts and comments (LinkedIn's API has no messaging or comment reading)
   LINKEDIN_CREATE_LINKED_IN_POST: { effect: "public_post" },
+  LINKEDIN_CREATE_COMMENT_ON_POST: { effect: "public_post", reply: "target_urn" },
+  LINKEDIN_GET_POST_CONTENT: { effect: "read" },
+  // Reddit: posts, comment replies, inbox and private messages
   REDDIT_CREATE_REDDIT_POST: { effect: "public_post" },
+  REDDIT_POST_REDDIT_COMMENT: { effect: "public_post", reply: "thing_id" },
+  REDDIT_RETRIEVE_POST_COMMENTS: { effect: "read" },
+  REDDIT_LIST_INBOX_MESSAGES: { effect: "read" },
+  REDDIT_GET_INBOX_MESSAGE: { effect: "read" },
+  REDDIT_SEND_PRIVATE_MESSAGE: { effect: "private_send", to: "recipient" },
 };
+
+/** Who a Composio send goes to, from its arguments (email address, X user or conversation, Reddit user). */
+export function recipientsOf(toolName: string, args: Record<string, unknown>): string[] {
+  const spec = COMPOSIO_ACTIONS[toolName];
+  if (!spec?.to) return [];
+  const v = args[spec.to];
+  const extra = ["cc", "bcc", "extra_recipients"].flatMap((k) => (Array.isArray(args[k]) ? (args[k] as string[]) : []));
+  return [...(typeof v === "string" || typeof v === "number" ? [String(v)] : []), ...extra];
+}
+
+/**
+ * Loads the listed actions. If Composio rejects the batch (an action renamed or retired), loads
+ * them one by one and leaves out only the ones it doesn't know, so one bad name can't take email
+ * and social down with it.
+ */
+export async function loadEach<T>(slugs: string[], get: (slugs: string[]) => Promise<T[]>): Promise<T[]> {
+  try {
+    return await get(slugs);
+  } catch {
+    const each = await Promise.all(slugs.map((s) => get([s]).catch(() => [] as T[])));
+    return each.flat();
+  }
+}
 
 /**
  * `filesDir`: the only folder email attachments may come from (Reco's own case files). With it,
@@ -446,21 +489,16 @@ export async function composioTools(apiKey: string, userId: string, filesDir?: s
     provider: new LangchainProvider(),
     ...(filesDir ? { dangerouslyAllowAutoUploadDownloadFiles: true, fileUploadDirs: [filesDir] } : {}),
   });
-  const loaded = (await composio.tools.get(userId, { tools: Object.keys(COMPOSIO_ACTIONS) })) as unknown as StructuredToolInterface[];
+  const loaded = await loadEach(Object.keys(COMPOSIO_ACTIONS), async (tools) => (await composio.tools.get(userId, { tools })) as unknown as StructuredToolInterface[]);
 
   return loaded.map((t) => {
     const spec = COMPOSIO_ACTIONS[t.name] ?? { effect: "external" as const };
     return {
       tool: t,
       effect: spec.effect,
-      untrustedOutput: spec.effect === "read" ? "email" : undefined,
-      target: spec.to
-        ? (a: Record<string, unknown>) => {
-            const v = a[spec.to!];
-            const extra = ["cc", "bcc", "extra_recipients"].flatMap((k) => (Array.isArray(a[k]) ? (a[k] as string[]) : []));
-            return { recipients: [...(typeof v === "string" ? [v] : []), ...extra] };
-          }
-        : undefined,
+      untrustedOutput: spec.effect === "read" ? (t.name.startsWith("GMAIL") ? "email" : "social media") : undefined,
+      target: spec.to ? (a: Record<string, unknown>) => ({ recipients: recipientsOf(t.name, a) }) : undefined,
+      replyIn: spec.reply ? (a: Record<string, unknown>) => a[spec.reply!] != null && String(a[spec.reply!]).trim() !== "" : undefined,
     };
   });
 }

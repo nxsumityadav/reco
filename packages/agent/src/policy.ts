@@ -56,6 +56,8 @@ export interface ToolCallInfo {
   taintedArgs?: boolean;
   /** The text this call would send or type (message body, post, field value). */
   text?: string;
+  /** Answers inside an existing thread or conversation (a reply, a comment, a DM back). */
+  reply?: boolean;
 }
 
 export const LIMITS = {
@@ -136,7 +138,10 @@ export function decide(call: ToolCallInfo, ctx: PolicyContext): Decision {
     }
   }
 
-  if (call.taintedArgs) {
+  // Replies shaped by a brand's own message: in Full auto, answering that brand in the same thread
+  // (to recipients already approved for this case) goes ahead; everything else still asks.
+  const sameThreadReply = call.reply && (call.effect === "public_post" || call.effect === "private_send");
+  if (call.taintedArgs && !(ctx.mode === "auto" && sameThreadReply)) {
     return { kind: "ask", reason: "This action was shaped by text from a brand or website, so it needs your OK." };
   }
 

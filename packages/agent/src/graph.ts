@@ -169,6 +169,7 @@ export function buildCaseGraph(o: BuildOptions) {
         ...g.target?.(c.args),
         taintedArgs: tainted && g.effect !== "read" && g.effect !== "draft",
         text: outgoingText(c.args),
+        reply: g.replyIn?.(c.args) ?? false,
       };
       const d = decide(info, {
         mode: settings.mode,
