@@ -1,6 +1,4 @@
-import { ArrowDown01Icon, ArrowUp02Icon, Attachment01Icon, Cancel01Icon, Loading03Icon, Mic01Icon, Search01Icon, Tick02Icon } from "@hugeicons/core-free-icons";
-import { invoke } from "@tauri-apps/api/core";
-import { toast } from "sonner";
+import { ArrowDown01Icon, ArrowUp02Icon, Attachment01Icon, Cancel01Icon, Loading03Icon, Mic01Icon, Search01Icon, StopIcon, Tick02Icon } from "@hugeicons/core-free-icons";
 import { useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router";
 import { fileIcon } from "@/components/file-preview";
@@ -10,6 +8,7 @@ import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { parseChoice, useAllModels } from "@/lib/models";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { dictationLocale, useDictation } from "@/lib/dictation";
 import { isTauri } from "@/lib/native";
 import { useRunner } from "@/lib/runner";
 import { modeMeta, useStore, type AutonomyMode } from "@/lib/store";
@@ -141,6 +140,21 @@ export function Composer({
   disabled?: boolean;
 }) {
   const [value, setValue] = useState("");
+  const { state } = useRunner();
+  // Text that was already typed when dictation started; spoken words go after it.
+  const base = useRef("");
+  const joined = (spoken: string) => [base.current, spoken].filter(Boolean).join(" ");
+  const resize = () => {
+    const el = ref.current;
+    if (!el) return;
+    el.style.height = "auto";
+    el.style.height = `${Math.min(el.scrollHeight, 240)}px`;
+  };
+  const dictation = useDictation((spoken) => {
+    setValue(joined(spoken));
+    requestAnimationFrame(resize);
+  });
+  const listening = dictation.state !== "idle";
   const [files, setFiles] = useState<File[]>([]);
   const [drag, setDrag] = useState(false);
   const ref = useRef<HTMLTextAreaElement>(null);
@@ -166,14 +180,20 @@ export function Composer({
     return () => window.removeEventListener("reco:prefill", on);
   }, [autoFocus]);
 
-  const submit = async () => {
-    const text = value.trim();
+  const submit = async (override?: string) => {
+    const text = (override ?? value).trim();
     if (!text || disabled) return;
     const f = files;
     setValue("");
     setFiles([]);
     if (ref.current) ref.current.style.height = "auto";
     await onSubmit(text, f);
+  };
+
+  // Send while dictating: wait for the final words, then send everything.
+  const sendDictation = async () => {
+    const spoken = await dictation.stop();
+    await submit(joined(spoken));
   };
 
   return (
@@ -220,14 +240,82 @@ export function Composer({
           e.target.style.height = `${Math.min(e.target.scrollHeight, 240)}px`;
         }}
         onKeyDown={(e) => {
+          if (listening) {
+            if (e.key === "Escape") {
+              e.preventDefault();
+              dictation.cancel();
+              setValue(base.current);
+            } else if (e.key === "Enter") {
+              e.preventDefault();
+              void sendDictation();
+            }
+            return;
+          }
           if (e.key === "Enter" && !e.shiftKey) {
             e.preventDefault();
             void submit();
           }
         }}
+        readOnly={listening}
         placeholder={placeholder}
         className="block w-full resize-none bg-transparent px-4 pt-3.5 pb-1 text-[15px] leading-relaxed outline-none placeholder:text-muted-foreground/80"
       />
+      {listening ? (
+        <div className="flex items-center gap-2 px-2.5 pb-2.5">
+          <Waveform level={dictation.level} active={dictation.state === "listening"} />
+          <span className="text-[13px] text-muted-foreground">{dictation.state === "listening" ? "Listening" : "Finishing"}</span>
+          <div className="ml-auto flex items-center gap-1">
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <Button
+                  variant="ghost"
+                  size="icon-sm"
+                  className="text-muted-foreground"
+                  aria-label="Cancel dictation"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    dictation.cancel();
+                    setValue(base.current);
+                  }}
+                >
+                  <Icon icon={Cancel01Icon} />
+                </Button>
+              </TooltipTrigger>
+              <TooltipContent>Cancel · Esc</TooltipContent>
+            </Tooltip>
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <Button
+                  variant="secondary"
+                  size="icon-sm"
+                  className="rounded-lg"
+                  aria-label="Stop dictation"
+                  onClick={async (e) => {
+                    e.stopPropagation();
+                    const spoken = await dictation.stop();
+                    setValue(joined(spoken));
+                    requestAnimationFrame(() => {
+                      resize();
+                      ref.current?.focus();
+                    });
+                  }}
+                >
+                  <Icon icon={StopIcon} strokeWidth={2} />
+                </Button>
+              </TooltipTrigger>
+              <TooltipContent>Stop and edit</TooltipContent>
+            </Tooltip>
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <Button size="icon-sm" className="rounded-lg" aria-label="Send" disabled={disabled} onClick={(e) => (e.stopPropagation(), void sendDictation())}>
+                  <Icon icon={ArrowUp02Icon} strokeWidth={2} />
+                </Button>
+              </TooltipTrigger>
+              <TooltipContent>Send · Enter</TooltipContent>
+            </Tooltip>
+          </div>
+        </div>
+      ) : (
       <div className="flex items-center gap-1 px-2.5 pb-2.5">
         <input ref={picker} type="file" multiple hidden accept=".pdf,image/*,.txt,.eml" onChange={(e) => e.target.files && setFiles((f) => [...f, ...Array.from(e.target.files!)])} />
         <Tooltip>
@@ -249,11 +337,11 @@ export function Composer({
                   size="icon-sm"
                   className="text-muted-foreground"
                   aria-label="Dictate"
+                  disabled={disabled}
                   onClick={(e) => {
                     e.stopPropagation();
-                    ref.current?.focus();
-                    // macOS dictation types into the focused field, so focus first.
-                    requestAnimationFrame(() => void invoke("start_dictation").catch(() => toast("Turn on Dictation in System Settings → Keyboard")));
+                    base.current = value.trim();
+                    void dictation.start(dictationLocale(state?.settings.prefs?.language));
                   }}
                 >
                   <Icon icon={Mic01Icon} />
@@ -267,6 +355,23 @@ export function Composer({
           </Button>
         </div>
       </div>
+      )}
     </div>
+  );
+}
+
+/** Five bars that follow the mic level, like the system dictation indicator. */
+function Waveform({ level, active }: { level: number; active: boolean }) {
+  const shape = [0.45, 0.8, 1, 0.75, 0.5];
+  return (
+    <span aria-hidden className="ml-1.5 flex h-5 items-center gap-[3px]">
+      {shape.map((k, i) => (
+        <span
+          key={i}
+          className={cn("w-[3px] rounded-full bg-primary transition-[height] duration-100 ease-out", !active && "opacity-40")}
+          style={{ height: `${Math.max(4, Math.round(4 + level * k * 16))}px` }}
+        />
+      ))}
+    </span>
   );
 }

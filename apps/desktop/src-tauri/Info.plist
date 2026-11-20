@@ -6,5 +6,9 @@
   <string>Reco fills in your city so it knows which consumer commission and local rules apply to you. Your location isn't saved or sent anywhere.</string>
   <key>NSLocationWhenInUseUsageDescription</key>
   <string>Reco fills in your city so it knows which consumer commission and local rules apply to you. Your location isn't saved or sent anywhere.</string>
+  <key>NSMicrophoneUsageDescription</key>
+  <string>Reco listens only while you dictate a message. Nothing is recorded or saved.</string>
+  <key>NSSpeechRecognitionUsageDescription</key>
+  <string>Reco turns your speech into text while you dictate, on this Mac when it can.</string>
 </dict>
 </plist>

@@ -9,6 +9,8 @@
 //! Older builds used the macOS Keychain. Those keys move into the file once, then leave the Keychain.
 
 #[cfg(target_os = "macos")]
+mod dictation;
+#[cfg(target_os = "macos")]
 mod location;
 
 use serde::{Deserialize, Serialize};
@@ -953,26 +955,40 @@ async fn locate(app: tauri::AppHandle) -> Result<(f64, f64), String> {
     }
 }
 
-/// Start macOS dictation in the focused text field (same as pressing the dictation key).
-/// macOS shows its own mic and handles the speech; the text lands in the field.
+/// Live dictation: start listening. Text arrives as "dictation" events.
 #[tauri::command]
-fn start_dictation(app: tauri::AppHandle) -> Result<(), String> {
+async fn dictation_start(app: tauri::AppHandle, locale: Option<String>) -> Result<(), String> {
     #[cfg(target_os = "macos")]
     {
-        app.run_on_main_thread(|| {
-            if let Some(mtm) = objc2::MainThreadMarker::new() {
-                let ns = objc2_app_kit::NSApplication::sharedApplication(mtm);
-                unsafe {
-                    ns.sendAction_to_from(objc2::sel!(startDictation:), None, None);
-                }
-            }
+        let (tx, rx) = std::sync::mpsc::channel();
+        let app2 = app.clone();
+        app.run_on_main_thread(move || {
+            let _ = tx.send(dictation::start(app2, locale));
         })
-        .map_err(|e| e.to_string())
+        .map_err(|e| e.to_string())?;
+        tauri::async_runtime::spawn_blocking(move || rx.recv_timeout(Duration::from_secs(10)))
+            .await
+            .map_err(|e| e.to_string())?
+            .unwrap_or_else(|_| Err("Dictation didn't start. Try again.".into()))
     }
     #[cfg(not(target_os = "macos"))]
     {
-        let _ = app;
+        let _ = (app, locale);
         Err("Dictation is available in the Mac app".into())
+    }
+}
+
+/// Stop listening. With `cancel`, the text is dropped.
+#[tauri::command]
+fn dictation_stop(app: tauri::AppHandle, cancel: bool) -> Result<(), String> {
+    #[cfg(target_os = "macos")]
+    {
+        app.run_on_main_thread(move || dictation::stop(cancel)).map_err(|e| e.to_string())
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = (app, cancel);
+        Ok(())
     }
 }
 
@@ -1000,10 +1016,18 @@ pub fn run() {
             }
             let handle = app.handle().clone();
             std::thread::spawn(move || {
-                // Reading the keys is instant, except the one-time move out of the Keychain.
-                let _ = secrets();
+                // Normally the encrypted file is there and reading it is instant.
+                let have_file = secrets_path().map(|p| p.exists()).unwrap_or(false);
+                if have_file {
+                    let _ = secrets();
+                }
                 start_runner(&handle);
                 watch_runner(handle.clone());
+                // First launch after the Keychain era: macOS may ask before Reco can move the
+                // keys. The app is already usable meanwhile; restart the runner once they're in.
+                if !have_file && secrets().is_ok() {
+                    start_runner(&handle);
+                }
             });
             if cfg!(debug_assertions) {
                 app.handle().plugin(tauri_plugin_log::Builder::default().level(log::LevelFilter::Info).build())?;
@@ -1025,7 +1049,8 @@ pub fn run() {
             data_dir,
             restart_runner,
             locate,
-            start_dictation,
+            dictation_start,
+            dictation_stop,
             opencode_models,
             save_service_key,
             service_key_status,
