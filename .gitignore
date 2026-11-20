@@ -12,3 +12,6 @@ target
 
 # Local runner data (dev)
 apps/runner/.data/
+
+# Trigger.dev build output
+.trigger

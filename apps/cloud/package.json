@@ -1,0 +1,23 @@
+{
+  "name": "@reco/cloud",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "description": "Reco 24/7: Trigger.dev tasks that chase cases while the person's Mac is off.",
+  "scripts": {
+    "dev": "trigger dev",
+    "deploy": "trigger deploy",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@reco/runner": "workspace:*",
+    "@trigger.dev/sdk": "4.8.8",
+    "agent-browser": "0.43.0"
+  },
+  "devDependencies": {
+    "@trigger.dev/build": "4.8.8",
+    "@types/node": "^26.6.6",
+    "trigger.dev": "4.8.8",
+    "typescript": "^7.0.2"
+  }
+}

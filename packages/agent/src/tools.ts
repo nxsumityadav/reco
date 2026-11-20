@@ -481,6 +481,21 @@ export async function loadEach<T>(slugs: string[], get: (slugs: string[]) => Pro
 /** Toolkits switched off for now (X needs Reco's own X developer app first). */
 export const COMPOSIO_SOON = new Set(["TWITTER"]);
 
+/** The Composio actions Reco loads (everything in COMPOSIO_ACTIONS except toolkits marked Soon). */
+export const composioSlugs = () => Object.keys(COMPOSIO_ACTIONS).filter((k) => !COMPOSIO_SOON.has(k.split("_")[0]));
+
+/** Classify a loaded Composio tool with Reco's policy effects. */
+export function guardComposio(t: StructuredToolInterface): GuardedTool {
+  const spec = COMPOSIO_ACTIONS[t.name] ?? { effect: "external" as const };
+  return {
+    tool: t,
+    effect: spec.effect,
+    untrustedOutput: spec.effect === "read" ? (t.name.startsWith("GMAIL") ? "email" : "social media") : undefined,
+    target: spec.to ? (a: Record<string, unknown>) => ({ recipients: recipientsOf(t.name, a) }) : undefined,
+    replyIn: spec.reply ? (a: Record<string, unknown>) => a[spec.reply!] != null && String(a[spec.reply!]).trim() !== "" : undefined,
+  };
+}
+
 export async function composioTools(apiKey: string, userId: string, filesDir?: string, baseURL?: string): Promise<GuardedTool[]> {
   const { Composio } = await import("@composio/core");
   const { LangchainProvider } = await import("@composio/langchain");
@@ -491,19 +506,8 @@ export async function composioTools(apiKey: string, userId: string, filesDir?: s
     ...(baseURL ? { baseURL, defaultHeaders: { Authorization: `Bearer ${apiKey}` }, allowTracking: false } : {}),
     ...(filesDir ? { dangerouslyAllowAutoUploadDownloadFiles: true, fileUploadDirs: [filesDir] } : {}),
   });
-  const slugs = Object.keys(COMPOSIO_ACTIONS).filter((k) => !COMPOSIO_SOON.has(k.split("_")[0]));
-  const loaded = await loadEach(slugs, async (tools) => (await composio.tools.get(userId, { tools })) as unknown as StructuredToolInterface[]);
-
-  return loaded.map((t) => {
-    const spec = COMPOSIO_ACTIONS[t.name] ?? { effect: "external" as const };
-    return {
-      tool: t,
-      effect: spec.effect,
-      untrustedOutput: spec.effect === "read" ? (t.name.startsWith("GMAIL") ? "email" : "social media") : undefined,
-      target: spec.to ? (a: Record<string, unknown>) => ({ recipients: recipientsOf(t.name, a) }) : undefined,
-      replyIn: spec.reply ? (a: Record<string, unknown>) => a[spec.reply!] != null && String(a[spec.reply!]).trim() !== "" : undefined,
-    };
-  });
+  const loaded = await loadEach(composioSlugs(), async (tools) => (await composio.tools.get(userId, { tools })) as unknown as StructuredToolInterface[]);
+  return loaded.map(guardComposio);
 }
 
 /** Tools from user-added MCP servers. Always treated as external: they ask before running. */

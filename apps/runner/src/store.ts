@@ -32,6 +32,8 @@ export interface CaseRow {
   allowedDomains: string[];
   model?: string; // "provider/model" or "provider"; default is the first saved provider
   paused?: boolean;
+  /** A step needs the vault, which never leaves the Mac: cloud runs leave this case alone until the Mac runs it. */
+  waitForMac?: boolean;
   createdAt: string;
   updatedAt: string;
 }
@@ -154,7 +156,26 @@ const DEFAULT_SETTINGS: Settings = {
   onboarded: false,
 };
 
+/** What changed, for the cloud sync (push on change). */
+export type StoreChange = { what: "case" | "thread" | "files" | "audit" | "delete"; caseId: string } | { what: "memory" | "settings" | "brands" | "wipe" };
+
 export class Store {
+  /** Called after every change made through the Store (not for changes applied with `quietly`). */
+  onChange?: (c: StoreChange) => void;
+  private silent = 0;
+  private changed(c: StoreChange) {
+    if (!this.silent) this.onChange?.(c);
+  }
+  /** Apply changes that came from the cloud without reporting them back as local changes. */
+  quietly<T>(fn: () => T): T {
+    this.silent++;
+    try {
+      return fn();
+    } finally {
+      this.silent--;
+    }
+  }
+
   constructor(readonly root: string) {
     for (const d of ["threads", "files", "memory", "audit"]) mkdirSync(join(root, d), { recursive: true });
     if (!existsSync(this.p("memory/MEMORY.md"))) writeFileSync(this.p("memory/MEMORY.md"), "# Memory\n\nWhat Reco has learned about you and the brands you deal with.\n");
@@ -189,6 +210,7 @@ export class Store {
   saveSettings(patch: Partial<Settings>) {
     const next = { ...this.settings(), ...patch };
     this.write("settings.json", next);
+    this.changed({ what: "settings" });
     return next;
   }
 
@@ -203,6 +225,12 @@ export class Store {
     const all = this.read<CaseRow[]>("cases.json", []).filter((x) => x.id !== c.id);
     all.push({ ...c, updatedAt: new Date().toISOString() });
     this.write("cases.json", all);
+    this.changed({ what: "case", caseId: c.id });
+  }
+  /** Write a case exactly as given (keeps its updatedAt): for cases that came from the cloud. */
+  putCaseRaw(c: CaseRow) {
+    this.write("cases.json", [...this.read<CaseRow[]>("cases.json", []).filter((x) => x.id !== c.id), c]);
+    this.changed({ what: "case", caseId: c.id });
   }
   patchCase(id: string, patch: Partial<CaseRow>) {
     const c = this.case(id);
@@ -215,6 +243,7 @@ export class Store {
     rmSync(this.p("threads", `${id}.json`), { force: true });
     rmSync(this.p("files", id), { recursive: true, force: true });
     this.write("files.json", this.read<FileRow[]>("files.json", []).filter((f) => f.caseId !== id));
+    this.changed({ what: "delete", caseId: id });
   }
 
   // Threads
@@ -224,6 +253,7 @@ export class Store {
   push(caseId: string, row: NewRow): ThreadRow {
     const full = { id: row.id ?? crypto.randomUUID(), at: new Date().toISOString(), ...row } as ThreadRow;
     this.write(`threads/${caseId}.json`, [...this.thread(caseId), full]);
+    this.changed({ what: "thread", caseId });
     return full;
   }
   updateRow(caseId: string, id: string, patch: Partial<ThreadRow>) {
@@ -231,6 +261,12 @@ export class Store {
       `threads/${caseId}.json`,
       this.thread(caseId).map((r) => (r.id === id ? ({ ...r, ...patch } as ThreadRow) : r)),
     );
+    this.changed({ what: "thread", caseId });
+  }
+  /** Replace a case's whole thread (rows that came from the cloud). */
+  setThread(caseId: string, rows: ThreadRow[]) {
+    this.write(`threads/${caseId}.json`, rows);
+    this.changed({ what: "thread", caseId });
   }
 
   // Files
@@ -249,7 +285,14 @@ export class Store {
     writeFileSync(abs, bytes);
     const row: FileRow = { id, caseId, name, size: bytes.length, path: relative(this.root, abs), createdAt: new Date().toISOString(), ...meta };
     this.write("files.json", [...this.read<FileRow[]>("files.json", []), row]);
+    this.changed({ what: "files", caseId });
     return row;
+  }
+  /** Add or replace file rows as given (metadata that came from the cloud). */
+  putFileRows(rows: FileRow[]) {
+    const ids = new Set(rows.map((r) => r.id));
+    this.write("files.json", [...this.read<FileRow[]>("files.json", []).filter((f) => !ids.has(f.id)), ...rows]);
+    for (const caseId of new Set(rows.map((r) => r.caseId))) this.changed({ what: "files", caseId });
   }
 
   /** Delete account data: every case, file, memory and log on this Mac. */
@@ -257,6 +300,7 @@ export class Store {
     for (const e of readdirSync(this.root)) rmSync(join(this.root, e), { recursive: true, force: true });
     for (const d of ["threads", "files", "memory", "audit"]) mkdirSync(join(this.root, d), { recursive: true });
     writeFileSync(this.p("memory/MEMORY.md"), "# Memory\n\nWhat Reco has learned about you and the brands you deal with.\n");
+    this.changed({ what: "wipe" });
   }
 
   /** Replace a file's text for the model (after OCR or a vision description). */
@@ -265,6 +309,8 @@ export class Store {
       "files.json",
       this.read<FileRow[]>("files.json", []).map((f) => (f.id === fileId ? { ...f, text } : f)),
     );
+    const f = this.file(fileId);
+    if (f) this.changed({ what: "files", caseId: f.caseId });
   }
 
   /** Mark a file as mirrored to file storage under `remote`. */
@@ -273,6 +319,8 @@ export class Store {
       "files.json",
       this.read<FileRow[]>("files.json", []).map((f) => (f.id === fileId ? { ...f, remote } : f)),
     );
+    const f = this.file(fileId);
+    if (f) this.changed({ what: "files", caseId: f.caseId });
   }
 
   /** Move an upload made before the case existed ("inbox") into the case. */
@@ -281,6 +329,7 @@ export class Store {
       "files.json",
       this.read<FileRow[]>("files.json", []).map((f) => (f.id === fileId && f.caseId === "inbox" ? { ...f, caseId } : f)),
     );
+    this.changed({ what: "files", caseId });
   }
 
   // Memory: real markdown files
@@ -303,6 +352,7 @@ export class Store {
     mkdirSync(dirname(abs), { recursive: true });
     writeFileSync(abs, content);
     appendFileSync(this.p("memory-log.jsonl"), JSON.stringify({ at: new Date().toISOString(), path, by, size: content.length }) + "\n");
+    this.changed({ what: "memory" });
   }
   /** AI use per day: tokens and what they cost on Reco's own key (₹). */
   /** One model call: tokens and ₹, for the day and for the model. */
@@ -355,6 +405,7 @@ export class Store {
     rmSync(this.p("memory"), { recursive: true, force: true });
     mkdirSync(this.p("memory"), { recursive: true });
     writeFileSync(this.p("memory/MEMORY.md"), "# Memory\n\nWhat Reco has learned about you and the brands you deal with.\n");
+    this.changed({ what: "memory" });
   }
   /** Delete cases, threads, files, memory and history, but keep settings (profile, onboarding). */
   wipeData() {
@@ -365,6 +416,7 @@ export class Store {
   deleteMemory(path: string) {
     if (path === "MEMORY.md" || path.includes("..")) throw new Error("Can't delete that");
     rmSync(this.p("memory", path), { force: true });
+    this.changed({ what: "memory" });
   }
   memoryLog(): { at: string; path: string; by: string }[] {
     try {
@@ -380,11 +432,29 @@ export class Store {
   }
   saveBrands(list: BrandRecord[]) {
     this.write("brands.json", list);
+    this.changed({ what: "brands" });
+  }
+  /** The person's own brand directory, or null while it's still Reco's seed. */
+  ownBrands(): BrandRecord[] | null {
+    return existsSync(this.p("brands.json")) ? this.brands() : null;
   }
 
   // Audit
   audit(caseId: string, kind: string, body: Record<string, unknown>) {
     appendFileSync(this.p("audit", `${caseId}.jsonl`), JSON.stringify({ at: new Date().toISOString(), kind, ...body }) + "\n");
+    this.changed({ what: "audit", caseId });
+  }
+  /** The case's audit log, one JSON line each. */
+  auditLines(caseId: string): string[] {
+    try {
+      return readFileSync(this.p("audit", `${caseId}.jsonl`), "utf8").split("\n").filter(Boolean);
+    } catch {
+      return [];
+    }
+  }
+  /** Append lines another device wrote (the cloud's run), oldest first. */
+  appendAudit(caseId: string, lines: string[]) {
+    if (lines.length) appendFileSync(this.p("audit", `${caseId}.jsonl`), lines.map((l) => `${l}\n`).join(""));
   }
   sentToday(caseId: string) {
     try {

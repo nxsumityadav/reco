@@ -13,6 +13,10 @@
 // Secrets (supabase secrets set …): RECO_SARVAM_API_KEY, RECO_SARVAM_MODELS, RECO_FREE_MONTHLY_INR,
 // RECO_UNLIMITED_EMAILS, and optionally RECO_USER_RPM, RECO_GLOBAL_RPM, RECO_GLOBAL_DAILY_INR,
 // RECO_MAX_OUTPUT_TOKENS, RECO_REASONING. SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY are provided.
+//
+// Reco 24/7: the Trigger.dev worker (apps/cloud) runs cases while the person's Mac is off. It has no
+// session of theirs, so it calls with RECO_CLOUD_RUNNER_SECRET as the bearer and the person's id in
+// `x-reco-user`. Everything else is the same: their daily allowance, the per-minute caps, the model.
 import { createClient } from "jsr:@supabase/supabase-js@2";
 
 const env = (k: string, d = "") => Deno.env.get(k) ?? d;
@@ -55,14 +59,34 @@ async function record(userId: string, model: string, u: { prompt_tokens?: number
   await admin.rpc("record_cloud_usage", { p_user: userId, p_input: input, p_cached: cached, p_output: output, p_inr: cost(model, input, cached, output) });
 }
 
+const RUNNER_SECRET = env("RECO_CLOUD_RUNNER_SECRET");
+
+/** Constant-time string compare, so the runner secret can't be guessed byte by byte. */
+function same(a: string, b: string) {
+  const x = new TextEncoder().encode(a);
+  const y = new TextEncoder().encode(b);
+  let d = x.length ^ y.length;
+  for (let i = 0; i < Math.max(x.length, y.length); i++) d |= (x[i] ?? 0) ^ (y[i] ?? 0);
+  return d === 0;
+}
+
+async function caller(token: string, actingFor: string | null) {
+  if (RUNNER_SECRET.length >= 32 && same(token, RUNNER_SECRET)) {
+    if (!actingFor || !/^[0-9a-f-]{36}$/i.test(actingFor)) return null;
+    const { data } = await admin.auth.admin.getUserById(actingFor);
+    return data.user ?? null;
+  }
+  const { data } = await admin.auth.getUser(token);
+  return data.user ?? null;
+}
+
 Deno.serve(async (req) => {
   const url = new URL(req.url);
   if (req.method !== "POST" || !url.pathname.endsWith("/v1/chat/completions")) return json({ error: "Not found" }, 404);
 
-  // Who is calling: a signed-in Reco user.
+  // Who is calling: a signed-in Reco user, or the 24/7 worker acting for one.
   const token = req.headers.get("authorization")?.replace(/^Bearer\s+/i, "");
-  const { data: who } = token ? await admin.auth.getUser(token) : { data: { user: null } };
-  const user = who.user;
+  const user = token ? await caller(token, req.headers.get("x-reco-user")) : null;
   if (!user) return json({ error: { message: "Sign in to Reco to use Reco Cloud." } }, 401);
 
   const busy = (message: string) => json({ error: { message } }, 429);

@@ -10,6 +10,8 @@ export interface ModelConfig {
   model: string;
   apiKey: string;
   baseUrl?: string;
+  /** Extra request headers (custom providers), e.g. the person a server-side caller acts for. */
+  headers?: Record<string, string>;
 }
 
 const openAiCompatible: Record<string, string> = {
@@ -42,7 +44,7 @@ export function createModel(c: ModelConfig): BaseChatModel {
             : openAiCompatible[c.provider];
       if (!baseURL) throw new Error("Custom providers need a base URL");
       // Sarvam also wants its own header alongside the Bearer token.
-      const defaultHeaders = c.provider === "sarvam" ? { "api-subscription-key": c.apiKey } : undefined;
+      const defaultHeaders = c.provider === "sarvam" ? { "api-subscription-key": c.apiKey } : c.headers;
       return new ChatOpenAI({ model: c.model, apiKey: c.apiKey, configuration: { baseURL, defaultHeaders }, ...common });
     }
   }

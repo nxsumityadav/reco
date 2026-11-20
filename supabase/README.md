@@ -28,6 +28,25 @@ supabase functions deploy reco-cloud
 The function is then at `https://<project-ref>.supabase.co/functions/v1/reco-cloud/v1` and speaks the
 OpenAI chat-completions format. Requests need the signed-in user's access token as the bearer.
 
+## Reco 24/7 (cases keep moving while the Mac is off)
+
+The Mac's runner syncs every case to the `cloud_*` tables and beats a heartbeat each minute. When
+the heartbeat is older than 10 minutes, the Trigger.dev task in `apps/cloud` picks up due cases,
+runs the same agent, and writes the results back. See `apps/cloud/README.md`.
+
+1. SQL editor: paste and run, in order, `migrations/20261124000000_cloud_cases.sql` (tables),
+   `20261124000001_cloud_sync.sql` (heartbeat, push, pull), `20261124000002_cloud_worker.sql`
+   (due, claim, finish).
+2. Edge Functions → Secrets: add `RECO_CLOUD_RUNNER_SECRET`, a long random string
+   (`openssl rand -hex 32`) that only reco-cloud and the Trigger.dev worker know.
+3. Edge Functions → reco-cloud: paste the new `functions/reco-cloud/index.ts` and deploy, with
+   "Verify JWT" **off** (the worker's secret isn't a Supabase JWT; the function checks every caller
+   itself, as before for people).
+
+The worker reaches Gmail with Reco's Composio key directly, with the person's Supabase user id as
+the Composio user id: the same identity reco-connect pins on the Mac, so the Gmail connected in the
+app is the one read while the Mac is off.
+
 ## Sign-in rules (Dashboard)
 
 - Authentication → Sign In / Providers → Email: on, "Confirm email" on. People sign in with a magic

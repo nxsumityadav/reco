@@ -9,7 +9,7 @@
     "build": "esbuild src/main.ts --bundle --platform=node --format=esm --target=node20 --outfile=dist/runner.mjs --banner:js=\"import{createRequire}from'module';const require=createRequire(import.meta.url);\" && pnpm build:ocr",
     "build:ocr": "if [ \"$(uname)\" = Darwin ]; then swiftc -O -target arm64-apple-macos13 ocr/main.swift -o dist/reco-ocr; fi",
     "typecheck": "tsc --noEmit",
-    "test": "tsx --test src/*.test.ts"
+    "test": "tsx --test src/*.test.ts src/cloud/*.test.ts"
   },
   "devDependencies": {
     "@types/node": "^26.6.6",

@@ -18,7 +18,8 @@ export class FileSaver extends MemorySaver {
     }
   }
 
-  private flush() {
+  /** Write everything to disk now (also after the cloud sync replaces a case's state). */
+  flush() {
     const tmp = `${this.file}.tmp`;
     writeFileSync(tmp, JSON.stringify({ storage: this.storage, writes: this.writes }, replacer));
     renameSync(tmp, this.file);

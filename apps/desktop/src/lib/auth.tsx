@@ -90,7 +90,8 @@ function CloudBridge({ token }: { token: string | null }) {
   const { api } = useRunner();
   useEffect(() => {
     if (!api || !CLOUD_URL) return;
-    void api.setCloud(token ? { url: CLOUD_URL, token } : null).catch(() => {});
+    // The publishable key lets the runner sync cases to Reco Cloud (24/7 runs while the Mac is off).
+    void api.setCloud(token ? { url: CLOUD_URL, token, anonKey: key } : null).catch(() => {});
   }, [api, token]);
   return null;
 }

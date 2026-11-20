@@ -15,6 +15,11 @@ export interface Vault {
   available(): Promise<VaultField[]>;
   /** Only called inside tools, never by the model. */
   get(field: VaultField): Promise<string | undefined>;
+  /**
+   * Set when the values live somewhere else (the person's Mac) and this run can't read them, as in
+   * a cloud run. A step that needs one waits for that device instead of running here.
+   */
+  elsewhere?: string;
 }
 
 const TOKEN = /\{\{\s*vault\.([a-z_]+)\s*\}\}/g;
@@ -56,6 +61,23 @@ export function memoryVault(values: Partial<Record<VaultField, string>>): Vault 
     available: async () => VAULT_FIELDS.filter((f) => values[f]),
     get: async (f) => values[f],
   };
+}
+
+/** A vault whose values stay on another device: the model may use the names, nothing can read them. */
+export function remoteVault(fields: readonly string[], where = "your Mac"): Vault {
+  const known = VAULT_FIELDS.filter((f) => fields.includes(f));
+  return {
+    available: async () => known,
+    get: async () => undefined,
+    elsewhere: where,
+  };
+}
+
+/** The vault fields a tool call's arguments refer to ({{vault.phone}} → "phone"). */
+export function vaultTokensIn(args: unknown): VaultField[] {
+  const found = new Set<VaultField>();
+  for (const m of JSON.stringify(args ?? null).matchAll(TOKEN)) if (VAULT_FIELDS.includes(m[1] as VaultField)) found.add(m[1] as VaultField);
+  return [...found];
 }
 
 /** Fill tokens in every string inside tool arguments. */
