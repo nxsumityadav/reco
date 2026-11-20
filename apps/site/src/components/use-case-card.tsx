@@ -40,12 +40,12 @@ export function UseCaseTabs() {
   const [active, setActive] = useState(0);
   const id = useId();
   const track = useRef<HTMLDivElement>(null);
-  const [thumb, setThumb] = useState<{ left: number; width: number } | null>(null);
+  const [thumb, setThumb] = useState<{ left: number; top: number; width: number; height: number } | null>(null);
 
   useLayoutEffect(() => {
     const measure = () => {
       const el = track.current?.querySelectorAll<HTMLButtonElement>("[role=tab]")[active];
-      if (el) setThumb({ left: el.offsetLeft, width: el.offsetWidth });
+      if (el) setThumb({ left: el.offsetLeft, top: el.offsetTop, width: el.offsetWidth, height: el.offsetHeight });
     };
     measure();
     window.addEventListener("resize", measure);
@@ -54,13 +54,13 @@ export function UseCaseTabs() {
 
   return (
     <div>
-      <div className="-mx-5 overflow-x-auto px-5 [scrollbar-width:none] sm:mx-0 sm:px-0">
-        <div ref={track} role="tablist" aria-label="Use case categories" className="relative mx-auto flex w-max gap-1 rounded-full bg-white/70 p-1.5 shadow-[0_0_0_1px_rgb(31_29_26/0.05)] backdrop-blur">
+      <div className="flex justify-center">
+        <div ref={track} role="tablist" aria-label="Use case categories" className="relative flex max-w-full flex-wrap justify-center gap-1 rounded-[26px] bg-white/70 p-1.5 shadow-[0_0_0_1px_rgb(31_29_26/0.05)] backdrop-blur sm:rounded-full">
           {thumb && (
             <span
               aria-hidden
-              className="absolute top-1.5 bottom-1.5 rounded-full bg-ink shadow-[0_1px_2px_rgb(0_0_0/0.2)] transition-all duration-500 ease-[cubic-bezier(.22,1,.36,1)]"
-              style={{ left: thumb.left, width: thumb.width }}
+              className="absolute rounded-full bg-ink shadow-[0_1px_2px_rgb(0_0_0/0.2)] transition-all duration-500 ease-[cubic-bezier(.22,1,.36,1)]"
+              style={{ left: thumb.left, top: thumb.top, width: thumb.width, height: thumb.height }}
             />
           )}
           {CATEGORIES.map((c, i) => (
@@ -71,7 +71,7 @@ export function UseCaseTabs() {
               aria-selected={active === i}
               aria-controls={`${id}-panel-${i}`}
               onClick={() => setActive(i)}
-              className={`relative z-10 h-10 rounded-full px-4 text-[14.5px] font-medium whitespace-nowrap transition-colors duration-300 sm:px-5 ${
+              className={`relative z-10 h-10 rounded-full px-3.5 text-[14px] font-medium whitespace-nowrap transition-colors duration-300 sm:px-5 sm:text-[14.5px] ${
                 active === i ? "text-white" : "text-ink-soft hover:text-ink"
               } ${!thumb && active === i ? "bg-ink" : ""}`}
             >

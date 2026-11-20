@@ -41,7 +41,7 @@ function Sent({ ready, done, className = "" }: { ready: string; done: string; cl
 
 function EmailStory() {
   return (
-    <div className="bx-card absolute top-7 left-1/2 w-[min(500px,86%)] -translate-x-1/2 p-5">
+    <div className="bx-card w-full max-w-[500px] p-5">
       <div className="bx-s1 flex items-center gap-2 text-[13px]">
         <span className="text-muted">To</span>
         <span className="rounded-full bg-sand px-2.5 py-1 font-medium">Amazon customer service</span>
@@ -51,7 +51,7 @@ function EmailStory() {
         <span className="bx-type bx-t3">Return picked up on 2 November.</span>
         <span className="bx-type bx-t4">Please credit ₹2,499 within 7 days.</span>
       </div>
-      <div className="mt-4 flex items-center gap-3">
+      <div className="mt-4 flex flex-wrap items-center gap-x-3 gap-y-2">
         <Sent ready="Approve and send" done="Sent" />
         <span className="bx-s6 text-[13px] text-muted">From your Gmail</span>
       </div>
@@ -66,7 +66,7 @@ function FollowUpStory() {
     ["Fri", "Escalated to grievance officer"],
   ];
   return (
-    <div className="absolute inset-x-6 top-8 grid gap-2.5 sm:inset-x-8">
+    <div className="grid w-full max-w-[360px] gap-2.5">
       <span className="bx-s1 inline-flex w-fit items-center gap-2 rounded-full bg-white/80 px-3 py-1.5 text-[12px] font-medium text-ink-soft">
         <span className="relative flex size-2">
           <span className="absolute inset-0 animate-ping rounded-full bg-ok/60" />
@@ -91,12 +91,12 @@ function FollowUpStory() {
 
 function FormStory() {
   const fields: [string, string, number][] = [
-    ["Company", "Flipkart Internet", 2],
+    ["Company", "Flipkart", 2],
     ["Order ID", "OD43281907", 3],
-    ["Issue", "Paid, never delivered", 4],
+    ["Issue", "Not delivered", 4],
   ];
   return (
-    <div className="bx-card absolute top-7 left-1/2 w-[min(330px,86%)] -translate-x-1/2 overflow-hidden">
+    <div className="bx-card w-full max-w-[330px] overflow-hidden">
       <div className="flex items-center gap-1.5 bg-paper px-3.5 py-2.5">
         {["#ff5f57", "#febc2e", "#28c840"].map((c) => (
           <span key={c} className="size-2 rounded-full" style={{ background: c }} />
@@ -106,8 +106,8 @@ function FormStory() {
       <div className="grid gap-2 p-3.5">
         {fields.map(([k, v, n]) => (
           <div key={k} className={`bx-field bx-f${n} flex h-9 items-center gap-3 rounded-[10px] bg-sand/70 px-3 text-[13px]`}>
-            <span className="w-16 flex-none text-[12px] text-muted">{k}</span>
-            <span className={`bx-typew bx-w${n} font-medium`} style={{ ["--w" as string]: `${v.length * 0.62}em` }}>
+            <span className="w-[4.25rem] flex-none text-[12px] text-muted">{k}</span>
+            <span className={`bx-typew bx-w${n} font-medium`} style={{ ["--w" as string]: `${v.length * 0.72 + 0.5}em` }}>
               {v}
             </span>
             <span className={`bx-caret bx-c${n} -ml-3`} />
@@ -121,7 +121,7 @@ function FormStory() {
 
 function ComplaintStory() {
   return (
-    <div className="absolute top-9 left-1/2 w-[min(300px,82%)] -translate-x-1/2">
+    <div className="relative mt-1 w-full max-w-[300px]">
       <div className="bx-card absolute inset-0 translate-x-3 translate-y-2 rotate-[5deg] opacity-70" />
       <div className="bx-card absolute inset-0 -translate-x-2 translate-y-1 -rotate-[4deg] opacity-85" />
       <div className="bx-card relative p-4">
@@ -152,7 +152,7 @@ function ComplaintStory() {
 
 function PostStory() {
   return (
-    <div className="absolute inset-x-6 top-8 grid gap-2.5 sm:inset-x-8">
+    <div className="grid w-full max-w-[360px] gap-2.5">
       <div className="bx-card bx-s1 p-4">
         <div className="flex items-center gap-2 text-[12px] text-muted">
           <svg viewBox="0 0 24 24" className="size-3.5 text-ink" fill="currentColor" aria-hidden>
@@ -164,7 +164,7 @@ function PostStory() {
           <span className="font-medium text-accent">@IndiGo6E</span> my refund for PNR X7K2LM is 21 days late, 3 emails unanswered.
         </p>
       </div>
-      <div className="bx-card bx-s4 ml-6 p-4">
+      <div className="bx-card bx-s4 ml-5 p-4">
         <div className="flex items-center gap-2 text-[12px] font-medium">
           <span className="inline-flex size-5 items-center justify-center rounded-full bg-[#001b94] text-white">
             <svg viewBox="0 0 24 24" className="size-3" fill="currentColor" aria-hidden>
@@ -181,8 +181,8 @@ function PostStory() {
 
 export function Bento() {
   return (
-    <div className="mt-14 grid gap-4 md:grid-cols-3">
-      <Tile icon={Mail01Icon} title="Writes from your email" body="Your Gmail or Outlook, with the facts and rules that apply." tone="warm" className="md:col-span-2">
+    <div className="mt-14 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+      <Tile icon={Mail01Icon} title="Writes from your email" body="Your Gmail or Outlook, with the facts and rules that apply." tone="warm" className="sm:col-span-2">
         <EmailStory />
       </Tile>
       <Tile icon={Clock01Icon} title="Follows up 24/7" body="Nudges on schedule so nothing goes cold." tone="cyan">

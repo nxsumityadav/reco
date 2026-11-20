@@ -39,7 +39,7 @@
 .pv-tab {
   position: relative;
   z-index: 1;
-  padding: 7px 14px;
+  padding: 7px 12px;
   text-align: center;
   white-space: nowrap;
   transition: color 0.4s ease;
@@ -64,8 +64,11 @@
   grid-area: 1 / 1;
   padding: 1px 10px;
   border-radius: 8px;
-  white-space: nowrap;
   line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+@media (min-width: 640px) {
+  .pv-secret > span { white-space: nowrap; }
 }
 .pv-token {
   background: rgb(150 135 255 / 0.22);

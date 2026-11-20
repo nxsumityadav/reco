@@ -51,7 +51,7 @@ export function PrivacySection() {
             <h2 className="heading text-[36px] sm:text-[56px]">Private by design</h2>
             <p className="max-w-md text-[17px] leading-relaxed text-white/65">Your data, your keys, your call on every word.</p>
           </div>
-          <div className="mt-16 grid gap-3 lg:grid-cols-[1fr_1.5fr_1fr]">
+          <div className="mt-16 grid grid-cols-[minmax(0,1fr)] gap-3 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.5fr)_minmax(0,1fr)]">
             <div className="grid gap-3">
               {POINTS.slice(0, 2).map((p, i) => (
                 <Point key={p.title} p={p} i={i} />

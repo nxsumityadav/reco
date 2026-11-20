@@ -1,9 +1,13 @@
 /* What Reco does: premium tiles with small looping stories.
    Default styles are the finished state; [data-play] runs the 10s loop. */
 
+/* Each tile spans two rows of the bento grid and shares them (subgrid), so
+   every visual in a row ends at the same line whatever its caption's length */
 .bx-tile {
-  display: flex;
-  flex-direction: column;
+  display: grid;
+  grid-row: span 2;
+  grid-template-rows: subgrid;
+  row-gap: 0;
   padding: 8px;
   border-radius: 32px;
   background: #fff;
@@ -11,12 +15,20 @@
 }
 
 /* Each tile's visual sits on a piece of the brand sky */
+/* The story sits in normal flow, so the stage grows to fit it at any width
+   and nothing is ever clipped; tiles in a row share the tallest height */
 .bx-stage {
   position: relative;
-  height: 280px;
+  display: flex;
+  flex: 1;
+  min-height: 250px;
+  padding: 28px 20px 32px;
   overflow: hidden;
   border-radius: 25px;
   background: #f4f0fb;
+}
+@media (min-width: 640px) {
+  .bx-stage { padding-inline: 24px; }
 }
 .bx-stage::before {
   content: "";
@@ -47,13 +59,18 @@
   content: "";
   position: absolute;
   inset: auto 0 0;
-  height: 56px;
+  height: 40px;
   background: linear-gradient(transparent, rgb(255 255 255 / 0.55));
   pointer-events: none;
 }
 .bx-cycle {
-  position: absolute;
-  inset: 0;
+  position: relative;
+  z-index: 1;
+  display: flex;
+  justify-content: center;
+  align-items: flex-start;
+  align-self: center;
+  width: 100%;
 }
 
 .bx-card {
