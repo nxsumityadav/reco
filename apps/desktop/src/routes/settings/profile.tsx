@@ -89,7 +89,7 @@ export function ProfileSettings() {
         >
           <Field id="name" label="Full name" value={name} onChange={(e) => setName(e.target.value)} autoComplete="name" />
           <Field id="email" label="Email" type="email" value={email} onChange={(e) => setEmail(e.target.value)} autoComplete="email" />
-          <PlacePicker state={place.state} city={place.city} onChange={setPlace} />
+          <PlacePicker state={place.state} city={place.city} onChange={setPlace} onPin={(pin) => setVault((v) => ({ ...v, pin_code: pin }))} />
           {VAULT.map((f) => (
             <div key={f.id} className={cn("grid gap-1.5", "wide" in f && "sm:col-span-2")}>
               <Label htmlFor={f.id} className="flex items-center gap-1.5 text-[13px] font-medium">

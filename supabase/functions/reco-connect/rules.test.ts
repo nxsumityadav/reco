@@ -14,6 +14,11 @@ test("only the Composio calls Reco needs get through", () => {
   assert.ok(!allowed("DELETE", "/api/v3/auth_configs/ac_1"));
   assert.ok(!allowed("GET", "/api/v3/projects"));
   assert.ok(!allowed("POST", "/api/v3/tools/execute/../../admin"));
+  // The SDK's newer paths (/api/v3.1/…) are the same endpoints.
+  assert.ok(allowed("GET", "/api/v3.1/toolkits/gmail"));
+  assert.ok(allowed("POST", "/api/v3.1/connected_accounts/link"));
+  assert.ok(allowed("POST", "/api/v3.1/tools/execute/GMAIL_SEND_EMAIL"));
+  assert.ok(!allowed("POST", "/api/v3.1/auth_configs"));
 });
 
 test("every call acts as the signed-in person, whatever the app sent", () => {
@@ -30,6 +35,10 @@ test("every call acts as the signed-in person, whatever the app sent", () => {
   assert.equal(q.get("user_ids"), ME);
   assert.equal(q.get("limit"), "5");
   assert.equal(accountIdOf("/api/v3/connected_accounts/ca_123"), "ca_123");
+  assert.equal(accountIdOf("/api/v3.1/connected_accounts/ca_123"), "ca_123");
+  const exec31 = pinBody("/api/v3.1/tools/execute/GMAIL_SEND_EMAIL", { user_id: "x", connected_account_id: "ca_x" }, ME) as Record<string, unknown>;
+  assert.equal(exec31.user_id, ME);
+  assert.equal(exec31.connected_account_id, undefined);
   assert.equal(accountIdOf("/api/v3/connected_accounts"), null);
 });
 

@@ -15,10 +15,13 @@ export function PlacePicker({
   state,
   city,
   onChange,
+  onPin,
 }: {
   state: string;
   city: string;
   onChange: (next: { state: string; city: string }) => void;
+  /** "Use my location" found the PIN code too. */
+  onPin?: (pin: string) => void;
 }) {
   const [data, setData] = useState<IndiaPlaces | null>(null);
   const [locating, setLocating] = useState(false);
@@ -37,11 +40,12 @@ export function PlacePicker({
   const locate = async () => {
     setLocating(true);
     try {
-      const [lat, lon] = await native.locate();
+      const [lat, lon, pin] = await native.locate();
       const places = data ?? (await loadPlaces());
       const near = nearestCity(places, lat, lon);
       if (!near || near.km > 120) throw new Error("Your location doesn't look like it's in India. Pick your state and city instead.");
       onChange({ state: near.state, city: near.city });
+      if (pin && onPin) onPin(pin);
     } catch (e) {
       toast(errorText(e));
     } finally {

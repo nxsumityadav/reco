@@ -974,7 +974,7 @@ fn data_dir(app: tauri::AppHandle) -> Result<String, String> {
 
 /// One location reading for onboarding ("Use my location"). Returns [latitude, longitude].
 #[tauri::command]
-async fn locate(app: tauri::AppHandle) -> Result<(f64, f64), String> {
+async fn locate(app: tauri::AppHandle) -> Result<(f64, f64, Option<String>), String> {
     #[cfg(target_os = "macos")]
     {
         let (tx, rx) = std::sync::mpsc::channel();

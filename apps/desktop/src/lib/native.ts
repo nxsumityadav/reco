@@ -53,7 +53,8 @@ export const native = {
   serviceKeyStatus: async (services: string[]) =>
     isTauri ? invoke<Record<string, string>>("service_key_status", { services }) : ({} as Record<string, string>),
   /** One reading from macOS Location Services: [latitude, longitude]. */
-  locate: () => (isTauri ? invoke<[number, number]>("locate") : Promise.reject(new Error("Location works in the Reco Mac app."))),
+  /** Latitude, longitude and the PIN code there (null when Apple's geocoder doesn't know it). */
+  locate: () => (isTauri ? invoke<[number, number, string | null]>("locate") : Promise.reject(new Error("Location works in the Reco Mac app."))),
   deleteServiceKey: (service: string) => (isTauri ? invoke<void>("delete_service_key", { service }) : Promise.resolve()),
 };
 

@@ -2,6 +2,9 @@
 // Every Composio call is pinned to the signed-in person's own Composio user (their Supabase id);
 // file paths stay inside their own folder.
 
+/** Composio's API versions in paths (/api/v3/… and /api/v3.1/…) compared as one. */
+export const norm = (path: string) => path.replace(/^\/api\/v3(\.1)?\//, "/api/v3/");
+
 /** Composio endpoints Reco uses, by method. Anything else is refused. */
 const ALLOWED: [string, RegExp][] = [
   ["GET", /^\/api\/v3\/tools(\/[A-Z0-9_]+)?$/],
@@ -16,12 +19,13 @@ const ALLOWED: [string, RegExp][] = [
 ];
 
 export function allowed(method: string, path: string): boolean {
-  return ALLOWED.some(([m, re]) => m === method && re.test(path));
+  if (/\.\.|\/\//.test(path)) return false;
+  return ALLOWED.some(([m, re]) => m === method && re.test(norm(path)));
 }
 
 /** A connected-account id in the path, when the call is about one account. */
 export function accountIdOf(path: string): string | null {
-  return path.match(/^\/api\/v3\/connected_accounts\/([A-Za-z0-9_-]+)$/)?.[1] ?? null;
+  return norm(path).match(/^\/api\/v3\/connected_accounts\/([A-Za-z0-9_-]+)$/)?.[1] ?? null;
 }
 
 /** Query string with every user filter replaced by this person. */
@@ -35,7 +39,7 @@ export function pinQuery(search: URLSearchParams, uid: string): URLSearchParams 
 
 /** Adds the person as the only user filter for list calls. */
 export function pinList(path: string, q: URLSearchParams, uid: string) {
-  if (path === "/api/v3/connected_accounts") q.set("user_ids", uid);
+  if (norm(path) === "/api/v3/connected_accounts") q.set("user_ids", uid);
   return q;
 }
 
@@ -46,12 +50,12 @@ export function pinBody(path: string, body: unknown, uid: string): unknown {
   for (const k of ["user_id", "userId", "entity_id", "entityId"]) delete b[k];
   b.user_id = uid;
   // Executing a tool: Composio picks this person's own connected account.
-  if (/^\/api\/v3\/tools\/execute\//.test(path)) {
+  if (/^\/api\/v3\/tools\/execute\//.test(norm(path))) {
     delete b.connected_account_id;
     delete b.connectedAccountId;
   }
   // Starting a connection: the account always belongs to this person.
-  if (/^\/api\/v3\/connected_accounts/.test(path) && b.connection && typeof b.connection === "object") {
+  if (/^\/api\/v3\/connected_accounts/.test(norm(path)) && b.connection && typeof b.connection === "object") {
     b.connection = { ...(b.connection as Record<string, unknown>), user_id: uid };
   }
   return b;

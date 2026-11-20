@@ -606,7 +606,14 @@ export class Runner {
   /** A Composio client: Reco's (through the proxy) on Reco Cloud, else the person's own key. */
   private async composioClient() {
     const { Composio } = await import("@composio/core");
-    if (this.viaCloud) return new Composio({ apiKey: this.cloud!.token, baseURL: `${this.connectBase}/composio` });
+    if (this.viaCloud)
+      return new Composio({
+        apiKey: this.cloud!.token,
+        baseURL: `${this.connectBase}/composio`,
+        // Supabase lets a call into a function only with the session as Authorization.
+        defaultHeaders: { Authorization: `Bearer ${this.cloud!.token}` },
+        allowTracking: false,
+      });
     const key = this.secrets.services.composio;
     return key ? new Composio({ apiKey: key }) : null;
   }
@@ -1059,7 +1066,14 @@ export class Runner {
   async connect(toolkit: string) {
     const composio = await this.composioClient();
     if (!composio) throw new Error(this.store.settings().keysMode === "own" ? "Add your Composio key first" : "Sign in to Reco to connect apps");
-    const req = await composio.toolkits.authorize(LOCAL_USER, toolkit);
+    const req = await composio.toolkits.authorize(LOCAL_USER, toolkit).catch((e: Error) => {
+      // The SDK's own wording ("Couldn't fetch Toolkit with slug") hides the cause.
+      throw new Error(
+        this.viaCloud
+          ? `Couldn't reach Reco Cloud to connect ${toolkit}. Make sure you're signed in and online, then try again.`
+          : `Composio couldn't start connecting ${toolkit}: ${e.message}`,
+      );
+    });
     this.composio = null; // reload tools after connecting
     return { id: req.id, redirectUrl: req.redirectUrl ?? null };
   }
