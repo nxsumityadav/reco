@@ -33,6 +33,7 @@ import {
 import { RenameInput, useCaseActions } from "@/components/case-actions";
 import { ConfirmDialog } from "@/components/confirm-dialog";
 import { openShortcuts, ShortcutsDialog, useAppShortcuts } from "@/lib/shortcuts";
+import { markPausedBySignOut, signOut, useAuth } from "@/lib/auth";
 import { KeychainBanner } from "@/components/keychain-banner";
 import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuSeparator, ContextMenuTrigger } from "@/components/ui/context-menu";
 import { useRunner, type CaseRow } from "@/lib/runner";
@@ -202,6 +203,7 @@ function ProfileMenu({ compact }: { compact?: boolean }) {
   const updater = useUpdater();
   const navigate = useNavigate();
   const [signingOut, setSigningOut] = useState(false);
+  const accounts = !useAuth().disabled;
   return (
     <>
     <DropdownMenu>
@@ -281,10 +283,16 @@ function ProfileMenu({ compact }: { compact?: boolean }) {
     <ConfirmDialog
       open={signingOut}
       title="Sign out of Reco?"
-      body="Your agents pause and Reco goes back to the welcome screen. Your cases, files and keys stay on this Mac, ready when you sign back in."
+      body="Your agents pause until you sign back in. Your cases, files and keys stay on this Mac."
       confirm="Sign out"
       onConfirm={async () => {
         setPaused(true);
+        if (accounts) {
+          markPausedBySignOut();
+          await signOut();
+          return;
+        }
+        // No accounts in this build: back to setup instead.
         await api?.patchSettings({ onboarded: false });
         await refresh();
         navigate("/welcome", { replace: true });

@@ -84,7 +84,7 @@ export function sensitiveField(ref: string | undefined, label?: string): string 
 
 /** The text an outgoing tool call would send, from its usual argument names. */
 export function outgoingText(args: Record<string, unknown>): string {
-  return ["body", "message", "text", "content", "post", "comment", "subject", "title", "value"]
+  return ["body", "message_body", "message", "text", "content", "commentary", "post", "comment", "subject", "title", "value"]
     .map((k) => args[k])
     .filter((v): v is string => typeof v === "string")
     .join("\n");

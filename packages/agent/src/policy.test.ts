@@ -110,7 +110,7 @@ test("Reco never types card numbers, Aadhaar or PAN into a web page", () => {
 });
 
 test("replying to a brand in the same thread: automatic in Full auto, asks in other modes", () => {
-  const dm = { name: "TWITTER_SEND_DM_TO_CONVERSATION", effect: "private_send" as const, recipients: ["123-456"], taintedArgs: true, reply: true, text: "Thanks, the order is OD43281907112." };
+  const dm = { name: "TWITTER_SEND_A_NEW_MESSAGE_TO_A_DM_CONVERSATION", effect: "private_send" as const, recipients: ["123-456"], taintedArgs: true, reply: true, text: "Thanks, the order is OD43281907112." };
   const approved = { ...base, allowedRecipients: ["123-456"] };
   assert.equal(decide(dm, { ...approved, mode: "auto" }).kind, "allow");
   assert.equal(decide(dm, { ...approved, mode: "auto_private" }).kind, "ask");
@@ -128,7 +128,7 @@ test("replying to a brand in the same thread: automatic in Full auto, asks in ot
 });
 
 test("messages never share OTPs, PINs, cards, Aadhaar or PAN, even in Full auto", () => {
-  const send = (text: string) => decide({ name: "TWITTER_SEND_DM_TO_CONVERSATION", effect: "private_send", recipients: ["@flipkart.com"], text }, { ...base, mode: "auto" }).kind;
+  const send = (text: string) => decide({ name: "TWITTER_SEND_A_NEW_MESSAGE_TO_A_DM_CONVERSATION", effect: "private_send", recipients: ["@flipkart.com"], text }, { ...base, mode: "auto" }).kind;
   assert.equal(send("Sure, the OTP is 482913"), "deny");
   assert.equal(send("My UPI PIN: 1234"), "deny");
   assert.equal(send("Card 4111 1111 1111 1111 was charged twice"), "deny");

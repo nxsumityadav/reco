@@ -431,26 +431,23 @@ export const COMPOSIO_ACTIONS: Record<string, { effect: Effect; to?: string; rep
   GMAIL_SEND_EMAIL: { effect: "private_send", to: "recipient_email" },
   GMAIL_REPLY_TO_THREAD: { effect: "private_send", to: "recipient_email", reply: "thread_id" },
   GMAIL_CREATE_EMAIL_DRAFT: { effect: "draft" },
-  // X: posts, replies in a thread, mentions and DMs
-  TWITTER_CREATION_OF_A_POST: { effect: "public_post", reply: "reply_in_reply_to_tweet_id" },
-  TWITTER_GET_USER_MENTIONS: { effect: "read" },
+  // X: posts, replies in a thread (reply__in__reply__to__tweet__id), replies found by search, DMs
+  TWITTER_CREATION_OF_A_POST: { effect: "public_post", reply: "reply__in__reply__to__tweet__id" },
   TWITTER_RECENT_SEARCH: { effect: "read" },
   TWITTER_POST_LOOKUP_BY_POST_ID: { effect: "read" },
+  TWITTER_USER_LOOKUP_ME: { effect: "read" },
+  TWITTER_USER_LOOKUP_BY_USERNAME: { effect: "read" },
   TWITTER_GET_RECENT_DM_EVENTS: { effect: "read" },
-  TWITTER_GET_DM_CONVERSATION_EVENTS: { effect: "read" },
+  TWITTER_GET_DM_EVENTS_FOR_A_DM_CONVERSATION: { effect: "read" },
   TWITTER_SEND_A_NEW_MESSAGE_TO_A_USER: { effect: "private_send", to: "participant_id" },
-  TWITTER_SEND_DM_TO_CONVERSATION: { effect: "private_send", to: "dm_conversation_id", reply: "dm_conversation_id" },
-  // LinkedIn: posts and comments (LinkedIn's API has no messaging or comment reading)
+  TWITTER_SEND_A_NEW_MESSAGE_TO_A_DM_CONVERSATION: { effect: "private_send", to: "dm_conversation_id", reply: "dm_conversation_id" },
+  // LinkedIn: Composio offers posting only (no comments, comment reading or messages)
   LINKEDIN_CREATE_LINKED_IN_POST: { effect: "public_post" },
-  LINKEDIN_CREATE_COMMENT_ON_POST: { effect: "public_post", reply: "target_urn" },
-  LINKEDIN_GET_POST_CONTENT: { effect: "read" },
-  // Reddit: posts, comment replies, inbox and private messages
+  // Reddit: posts and comment replies (Composio has no inbox or private messages)
   REDDIT_CREATE_REDDIT_POST: { effect: "public_post" },
   REDDIT_POST_REDDIT_COMMENT: { effect: "public_post", reply: "thing_id" },
   REDDIT_RETRIEVE_POST_COMMENTS: { effect: "read" },
-  REDDIT_LIST_INBOX_MESSAGES: { effect: "read" },
-  REDDIT_GET_INBOX_MESSAGE: { effect: "read" },
-  REDDIT_SEND_PRIVATE_MESSAGE: { effect: "private_send", to: "recipient" },
+  REDDIT_RETRIEVE_SPECIFIC_COMMENT: { effect: "read" },
 };
 
 /** Who a Composio send goes to, from its arguments (email address, X user or conversation, Reddit user). */

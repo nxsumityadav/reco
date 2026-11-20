@@ -1,4 +1,4 @@
-import { ArrowLeft01Icon, ArrowRight01Icon, CloudIcon, ComputerIcon, Key01Icon, Tick02Icon } from "@hugeicons/core-free-icons";
+import { ArrowLeft01Icon, ArrowRight01Icon, CloudIcon, Key01Icon, Tick02Icon } from "@hugeicons/core-free-icons";
 import { useEffect, useState, type ReactNode } from "react";
 import { useNavigate } from "react-router";
 import { toast } from "sonner";
@@ -17,6 +17,7 @@ import { Segmented, type SegmentOption } from "@/components/segmented";
 import { useRunner, type Prefs } from "@/lib/runner";
 import { KeyDialog } from "@/routes/settings/connectors";
 import { AddProviderDialog } from "@/routes/settings/models";
+import { useAuth } from "@/lib/auth";
 import { modeMeta, useStore } from "@/lib/store";
 import { cn } from "@/lib/utils";
 
@@ -119,14 +120,16 @@ export function OnboardingRoute() {
   const navigate = useNavigate();
   const { mode, setMode, setPaused } = useStore();
   const [step, setStep] = useState<Step>("welcome");
-  const [runOn, setRunOn] = useState<"local" | "cloud">("local");
+  // Reco Cloud (Reco's own AI, free within a daily limit) unless sign-in isn't set up in this build.
+  const { session, disabled: noAccounts } = useAuth();
+  const [runOn, setRunOn] = useState<"local" | "cloud">(noAccounts ? "local" : "cloud");
   const [picked, setPicked] = useState<Record<string, string>>(() => Object.fromEntries(slots.map((s) => [s.key, s.options[0].id])));
   const { api, state, refresh, reload } = useRunner();
   const [keys, setKeys] = useState<Record<string, string>>({});
   const [keyFor, setKeyFor] = useState<Choice | null>(null);
   const [modelFor, setModelFor] = useState<string | null>(null);
   const [name, setName] = useState("");
-  const [email, setEmail] = useState("");
+  const [email, setEmail] = useState(session?.user.email ?? "");
   const [place, setPlace] = useState({ state: "", city: "" });
   const [prefs, setPrefs] = useState<Prefs>({ tone: "firm", language: "English", shops: [], publicPosts: true });
 
@@ -140,12 +143,15 @@ export function OnboardingRoute() {
     });
   }, []);
 
-  const i = order.indexOf(step);
-  const next = () => setStep(order[Math.min(i + 1, order.length - 1)]);
-  const back = () => setStep(order[Math.max(i - 1, 0)]);
+  // On Reco Cloud, Reco brings the AI model, so that step is skipped.
+  const steps = runOn === "cloud" ? order.filter((s) => s !== "model") : order;
+  const i = steps.indexOf(step);
+  const next = () => setStep(steps[Math.min(i + 1, steps.length - 1)]);
+  const back = () => setStep(steps[Math.max(i - 1, 0)]);
   const finish = async () => {
     try {
       if (!api) throw new Error("Reco is still starting. Try again in a moment.");
+      await api.patchSettings({ modelsMode: runOn === "cloud" ? "cloud" : "own" });
       const r = await api.onboard({
         profile: { name: name.trim(), email: email.trim(), city: place.city.trim(), state: place.state },
         prefs,
@@ -243,26 +249,28 @@ export function OnboardingRoute() {
 
         {step === "mode" && (
           <>
-            <Heading title="Where should Reco run?" />
+            <Heading title="Which AI should Reco use?" />
             <div className="grid gap-3 sm:grid-cols-2">
+              {!noAccounts && (
+                <RunCard
+                  selected={runOn === "cloud"}
+                  onClick={() => setRunOn("cloud")}
+                  icon={CloudIcon}
+                  title="Reco Cloud"
+                  badge="Free"
+                  lines={["AI included, free every day", "No API keys to set up", "Reads text and photos"]}
+                />
+              )}
               <RunCard
                 selected={runOn === "local"}
                 onClick={() => setRunOn("local")}
-                icon={ComputerIcon}
-                title="On this Mac"
-                badge="Free"
-                lines={["Your own models and keys", "Everything stays on your Mac", "Works while your Mac is awake"]}
-              />
-              <RunCard
-                selected={runOn === "cloud"}
-                onClick={() => setRunOn("cloud")}
-                icon={CloudIcon}
-                title="Reco Cloud"
-                badge="Soon"
-                lines={["Models and browser included", "Keeps working around the clock", "Approve from any device"]}
+                icon={Key01Icon}
+                title="Your own keys"
+                badge="No limits"
+                lines={["OpenAI, Claude, Gemini, Sarvam and more", "Pay your provider directly", "Switch any time in Settings"]}
               />
             </div>
-            <Footer onBack={back} onNext={next} nextLabel={runOn === "cloud" ? "Join the waitlist" : "Continue"} />
+            <Footer onBack={back} onNext={next} />
           </>
         )}
 

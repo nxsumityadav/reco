@@ -43,7 +43,8 @@ const cost = (model: string, input: number, cached: number, output: number) => {
 };
 const sarvamBase = (model: string) => (model.startsWith("sarvam-105b") ? "https://api.sarvam.ai/v1" : "https://api.sarvam.ai/v2");
 
-const admin = createClient(env("SUPABASE_URL"), env("SUPABASE_SERVICE_ROLE_KEY"), { auth: { persistSession: false } });
+// The new-style secret key (sb_secret_…) if set as RECO_SUPABASE_SECRET_KEY, else the legacy service key Supabase provides.
+const admin = createClient(env("SUPABASE_URL"), env("RECO_SUPABASE_SECRET_KEY") || env("SUPABASE_SERVICE_ROLE_KEY"), { auth: { persistSession: false } });
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
 const today = () => new Date(Date.now() + 5.5 * 3600_000).toISOString().slice(0, 10); // India's date
 

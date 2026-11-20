@@ -103,10 +103,8 @@ const approvalTitle = (toolName: string) =>
     LINKEDIN_CREATE_LINKED_IN_POST: "Post on LinkedIn",
     REDDIT_CREATE_REDDIT_POST: "Post on Reddit",
     TWITTER_SEND_A_NEW_MESSAGE_TO_A_USER: "Send a DM on X",
-    TWITTER_SEND_DM_TO_CONVERSATION: "Reply by DM on X",
-    LINKEDIN_CREATE_COMMENT_ON_POST: "Comment on LinkedIn",
+    TWITTER_SEND_A_NEW_MESSAGE_TO_A_DM_CONVERSATION: "Reply by DM on X",
     REDDIT_POST_REDDIT_COMMENT: "Reply on Reddit",
-    REDDIT_SEND_PRIVATE_MESSAGE: "Send a Reddit message",
     browser_submit: "Submit form",
     browser_upload: "Attach a file to the form",
     memory_write: "Save to memory",
@@ -542,7 +540,9 @@ export class Runner {
     const rank = (p: string) => (VISION_ORDER.includes(p) ? VISION_ORDER.indexOf(p) : VISION_ORDER.length);
     // A saved Sarvam key can also look through GLM 5.3 Flash, even when the case uses another Sarvam model.
     const saved = this.secrets.models.flatMap((m) => (m.provider === "sarvam" && !canSee(m) ? [{ ...m, model: "glm5.3-flash" }] : [m]));
-    const candidates = saved.filter(canSee).sort((a, b) => rank(a.provider) - rank(b.provider));
+    const cloud = this.onCloud ? this.cloudModelConfig() : null;
+    // On Reco Cloud, its model (which reads photos) looks first; the person's own keys after.
+    const candidates = [...(cloud ? [{ ...cloud, label: "Reco" }] : []), ...saved.filter(canSee).sort((a, b) => rank(a.provider) - rank(b.provider))];
     const url = `data:${img.mime};base64,${img.data.toString("base64")}`;
     for (const m of candidates) {
       try {
@@ -556,7 +556,7 @@ export class Runner {
         const latest = this.store.file(fileId);
         if (!latest) return;
         const base = latest.text.replace(/\n\nWhat the image shows[\s\S]*$/, "");
-        this.store.setFileText(fileId, `${base}\n\nWhat the image shows (described by ${m.label ?? m.provider}, ${m.model}):\n${text}`);
+        this.store.setFileText(fileId, `${base}\n\nWhat the image shows (described by ${m.label === "Reco" ? "Reco" : `${m.label ?? m.provider}, ${m.model}`}):\n${text}`);
         this.emit({ type: "case", caseId: latest.caseId });
         return;
       } catch {
@@ -582,8 +582,25 @@ export class Runner {
     if (pending.length) await Promise.race([Promise.all(pending), new Promise((r) => setTimeout(r, 45_000))]);
   }
 
+  // Reco Cloud: the signed-in person's session, handed over by the app. Kept in memory only.
+  private cloud: { url: string; token: string } | null = null;
+  setCloud(s: { url: string; token: string } | null) {
+    this.cloud = s && s.url && s.token ? s : null;
+  }
+  /** Reco Cloud's model, reached through the reco-cloud function with the person's own token. */
+  private cloudModelConfig(): ModelConfig | null {
+    return this.cloud ? { provider: "custom", model: "glm5.3-flash", apiKey: this.cloud.token, baseUrl: this.cloud.url } : null;
+  }
+  private get onCloud() {
+    return this.store.settings().modelsMode === "cloud";
+  }
+
   /** The case's model: "provider/model" (any model of a saved provider), "provider", or the default. */
   private model(c: CaseRow) {
+    if (this.onCloud) {
+      const cfg = this.cloudModelConfig();
+      return cfg ? createModel(cfg) : null;
+    }
     const [provider, ...rest] = (c.model ?? "").split("/");
     const m = this.secrets.models.find((x) => x.provider === provider) ?? this.secrets.models[0];
     if (!m) return null;
@@ -770,7 +787,7 @@ export class Runner {
         this.store.patchCase(c.id, { nextCheckAt: undefined });
         void this.run(c.id, {
           message: c.goal
-            ? `Scheduled check, chasing the goal: ${c.goal}. See if the brand has replied: email, replies to your public posts and comments, and DMs. Answer anything new in the same thread or conversation. If the goal is met, tell the user and ask them to confirm it's resolved. If not, take the next step toward it: continue the plan from its first unfinished step, follow up, switch channel or escalate if this route has stalled.`
+            ? `Scheduled check, chasing the goal: ${c.goal}. See if the brand has replied: email, replies to your X posts and Reddit comments, and X DMs. Answer anything new in the same thread or conversation. If the goal is met, tell the user and ask them to confirm it's resolved. If not, take the next step toward it: continue the plan from its first unfinished step, follow up, switch channel or escalate if this route has stalled.`
             : "Scheduled check: see if the brand has replied (email, replies to your posts, DMs), answer in the same thread, then continue the active plan from its first unfinished step.",
         });
       }
@@ -787,7 +804,11 @@ export class Runner {
     if (!c) return;
     const model = this.model(c);
     if (!model) {
-      this.store.push(caseId, { type: "notice", tone: "error", text: "Add an AI model in Settings → Models to start." });
+      this.store.push(caseId, {
+        type: "notice",
+        tone: "error",
+        text: this.onCloud ? "Sign in to Reco to use Reco Cloud, then send your message again." : "Add an AI model in Settings → Models to start.",
+      });
       this.store.patchCase(caseId, { status: "needs_you" });
       this.emit({ type: "state" });
       return;

@@ -56,6 +56,12 @@ export function createServer(opts: { store: Store; runner: () => Runner; token: 
 
   // Settings and profile (non-secret)
   app.patch("/settings", async (c) => c.json(store.saveSettings(await c.req.json())));
+  // The app's Reco account session, for Reco Cloud. Held in memory, never written to disk.
+  app.post("/cloud", async (c) => {
+    const b = (await c.req.json().catch(() => ({}))) as { url?: string; token?: string };
+    opts.runner().setCloud(b.url && b.token ? { url: String(b.url), token: String(b.token) } : null);
+    return c.json({ ok: true });
+  });
 
   // Finish onboarding: save the answers, then write what Reco learned to memory.
   app.post("/onboarding", async (c) => {

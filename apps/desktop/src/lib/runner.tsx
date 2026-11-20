@@ -234,6 +234,8 @@ export class Api {
   /** Finish onboarding: saves the answers and writes them to memory. Returns the memory files written. */
   onboard = (body: { profile: Settings["profile"]; prefs: Prefs; mode: Settings["mode"] }) =>
     this.req<{ settings: Settings; memory: string[] }>("/onboarding", { method: "POST", body: JSON.stringify(body) });
+  /** Hands the Reco account session to the runner (null on sign-out). */
+  setCloud = (s: { url: string; token: string } | null) => this.req<{ ok: boolean }>("/cloud", { method: "POST", body: JSON.stringify(s ?? {}) });
   patchSettings = (patch: Partial<Settings>) => this.req<Settings>("/settings", { method: "PATCH", body: JSON.stringify(patch) });
   apps = () => this.req<{ id: string; toolkit: string; status: string }[]>("/apps");
   connectApp = (toolkit: string) => this.req<{ id: string; redirectUrl: string | null }>(`/apps/${toolkit}/connect`, { method: "POST" });

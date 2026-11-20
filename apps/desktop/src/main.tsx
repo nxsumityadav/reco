@@ -5,7 +5,9 @@ import { AppLayout } from "@/app/layout";
 import { Toaster } from "@/components/ui/sonner";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { installCrashReporter } from "@/lib/report";
+import { AuthGate, AuthProvider } from "@/lib/auth";
 import { RunnerProvider } from "@/lib/runner";
+import { AuthScreen } from "@/routes/auth";
 import { StoreProvider } from "@/lib/store";
 import { UpdaterProvider } from "@/lib/updater";
 import { ApprovalsRoute } from "@/routes/approvals";
@@ -77,7 +79,11 @@ createRoot(document.getElementById("root")!).render(
     <StoreProvider>
       <UpdaterProvider>
         <TooltipProvider delayDuration={400}>
-          <RouterProvider router={router} />
+          <AuthProvider>
+            <AuthGate signIn={<AuthScreen />}>
+              <RouterProvider router={router} />
+            </AuthGate>
+          </AuthProvider>
           <Toaster position="bottom-right" />
         </TooltipProvider>
       </UpdaterProvider>
