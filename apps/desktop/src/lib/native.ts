@@ -18,7 +18,7 @@ export interface SavedProvider {
 }
 
 const notInApp = () =>
-  Promise.reject(new Error("Testing keys works in the Reco Mac app. The browser preview can't reach the Keychain."));
+  Promise.reject(new Error("Testing keys works in the Reco Mac app. The browser preview can't store keys."));
 
 // Browser preview fallback keeps metadata only, so the flow can still be clicked through.
 const PREVIEW_KEY = "reco.preview.providers";
@@ -43,11 +43,17 @@ export const native = {
   detectOpenCode: async () => (isTauri ? invoke<string | null>("detect_opencode") : null),
 
   deleteProvider: (provider: string) => (isTauri ? invoke<void>("delete_provider", { provider }) : Promise.resolve()),
+  /** The first saved provider is the default for new cases. */
+  setDefaultProvider: (provider: string) => (isTauri ? invoke<void>("set_default_provider", { provider }) : notInApp()),
+  /** Switch model with the key already saved. */
+  setProviderModel: (provider: string, model: string) => (isTauri ? invoke<SavedProvider>("set_provider_model", { provider, model }) : notInApp()),
 
   saveServiceKey: (service: string, apiKey: string) =>
     isTauri ? invoke<string>("save_service_key", { service, apiKey }) : notInApp(),
   serviceKeyStatus: async (services: string[]) =>
     isTauri ? invoke<Record<string, string>>("service_key_status", { services }) : ({} as Record<string, string>),
+  /** One reading from macOS Location Services: [latitude, longitude]. */
+  locate: () => (isTauri ? invoke<[number, number]>("locate") : Promise.reject(new Error("Location works in the Reco Mac app."))),
   deleteServiceKey: (service: string) => (isTauri ? invoke<void>("delete_service_key", { service }) : Promise.resolve()),
 };
 

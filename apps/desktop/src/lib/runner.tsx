@@ -67,8 +67,16 @@ export interface Settings {
   mode: "ask" | "auto_private" | "auto";
   paused: boolean;
   memoryAuto: boolean;
-  profile: { name: string; email: string; city: string };
+  profile: { name: string; email: string; city: string; state: string };
+  prefs: Prefs;
   onboarded: boolean;
+}
+
+export interface Prefs {
+  tone: "polite" | "firm" | "very_firm";
+  language: string;
+  shops: string[];
+  publicPosts: boolean;
 }
 
 export interface RunnerStatus {
@@ -132,7 +140,7 @@ export class Api {
     return body as T;
   }
   state = () => this.req<AppState>("/state");
-  createCase = (text: string, fileIds?: string[]) => this.req<CaseRow>("/cases", { method: "POST", body: JSON.stringify({ text, fileIds }) });
+  createCase = (text: string, fileIds?: string[], model?: string) => this.req<CaseRow>("/cases", { method: "POST", body: JSON.stringify({ text, fileIds, model }) });
   getCase = (id: string) => this.req<{ case: CaseRow; thread: Row[]; files: FileMeta[] }>(`/cases/${id}`);
   patchCase = (id: string, patch: Partial<CaseRow>) => this.req<CaseRow>(`/cases/${id}`, { method: "PATCH", body: JSON.stringify(patch) });
   deleteCase = (id: string) => this.req(`/cases/${id}`, { method: "DELETE" });
@@ -156,6 +164,9 @@ export class Api {
   saveMemory = (path: string, content: string) => this.req("/memory", { method: "PUT", body: JSON.stringify({ path, content }) });
   deleteMemory = (path: string) => this.req(`/memory?path=${encodeURIComponent(path)}`, { method: "DELETE" });
   deleteAll = () => this.req("/all", { method: "DELETE" });
+  /** Finish onboarding: saves the answers and writes them to memory. Returns the memory files written. */
+  onboard = (body: { profile: Settings["profile"]; prefs: Prefs; mode: Settings["mode"] }) =>
+    this.req<{ settings: Settings; memory: string[] }>("/onboarding", { method: "POST", body: JSON.stringify(body) });
   patchSettings = (patch: Partial<Settings>) => this.req<Settings>("/settings", { method: "PATCH", body: JSON.stringify(patch) });
   apps = () => this.req<{ id: string; toolkit: string; status: string }[]>("/apps");
   connectApp = (toolkit: string) => this.req<{ id: string; redirectUrl: string | null }>(`/apps/${toolkit}/connect`, { method: "POST" });
@@ -168,7 +179,7 @@ interface Ctx {
   /** True until the first successful connection, and while reconnecting. */
   connecting: boolean;
   state: AppState | null;
-  /** Keychain access: "loading" may mean macOS is asking the user for permission. */
+  /** Saved keys: "loading" only lasts long during the one-time move out of the Keychain. */
   keychain: { status: "loading" | "ready" | "error"; error?: string };
   refresh: () => Promise<void>;
   /** Bumps when a case changes; case screens refetch on it. */

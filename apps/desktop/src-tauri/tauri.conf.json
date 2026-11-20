@@ -57,6 +57,9 @@
     "createUpdaterArtifacts": true,
     "resources": {
       "../../runner/dist/runner.mjs": "runner.mjs"
+    },
+    "macOS": {
+      "entitlements": "Entitlements.plist"
     }
   },
   "plugins": {

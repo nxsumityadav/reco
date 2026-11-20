@@ -3,6 +3,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
 import { Icon } from "@/components/icon";
+import { PlacePicker } from "@/components/place-picker";
 import { useNavigate } from "react-router";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
@@ -35,7 +36,7 @@ export function ProfileSettings() {
   const p = state?.settings.profile;
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
-  const [city, setCity] = useState("");
+  const [place, setPlace] = useState({ state: "", city: "" });
   const [vault, setVault] = useState<Record<string, string>>({});
   const [masked, setMasked] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
@@ -46,7 +47,7 @@ export function ProfileSettings() {
     if (!p) return;
     setName(p.name);
     setEmail(p.email);
-    setCity(p.city);
+    setPlace({ state: p.state, city: p.city });
   }, [p]);
   useEffect(() => {
     if (isTauri) void invoke<Record<string, string>>("vault_status").then(setMasked);
@@ -72,7 +73,7 @@ export function ProfileSettings() {
             if (!api) return;
             setBusy(true);
             try {
-              await api.patchSettings({ profile: { name: name.trim(), email: email.trim(), city: city.trim() } });
+              await api.patchSettings({ profile: { name: name.trim(), email: email.trim(), city: place.city.trim(), state: place.state } });
               const changed = Object.entries(vault);
               if (changed.length && isTauri) {
                 for (const [field, value] of changed) await invoke("save_vault_field", { field, value });
@@ -91,7 +92,7 @@ export function ProfileSettings() {
         >
           <Field id="name" label="Full name" value={name} onChange={(e) => setName(e.target.value)} autoComplete="name" />
           <Field id="email" label="Email" type="email" value={email} onChange={(e) => setEmail(e.target.value)} autoComplete="email" />
-          <Field id="city" label="City and state" value={city} onChange={(e) => setCity(e.target.value)} />
+          <PlacePicker state={place.state} city={place.city} onChange={setPlace} />
           <div className="grid gap-4 rounded-2xl bg-secondary/50 p-4 sm:col-span-2 sm:grid-cols-2">
             <div className="flex items-center gap-2 text-[13px] font-medium sm:col-span-2">
               <Icon icon={SecurityLockIcon} className="size-4 text-primary" />
@@ -103,7 +104,7 @@ export function ProfileSettings() {
                   </button>
                 </TooltipTrigger>
                 <TooltipContent side="right" className="max-w-[240px] bg-success text-white [&>svg:last-child]:bg-success [&>svg:last-child]:fill-success">
-                  Stored encrypted in your Keychain. Reco fills these into forms without its AI ever seeing them.
+                  Encrypted on this Mac. Reco fills these into forms without its AI ever seeing them.
                 </TooltipContent>
               </Tooltip>
             </div>
@@ -138,7 +139,7 @@ export function ProfileSettings() {
           <div className="p-6">
             <DialogTitle className="text-[16px] font-medium">Delete everything?</DialogTitle>
             <DialogDescription className="mt-2 text-[13px] leading-relaxed">
-              Every case, file and memory on this Mac, plus your saved keys and private details in the Keychain. Emails and posts already sent stay where they are. This can't be undone.
+              Every case, file and memory on this Mac, plus your saved keys and private details. Emails and posts already sent stay where they are. This can't be undone.
             </DialogDescription>
             <div className="mt-6 flex justify-end gap-2">
               <Button variant="ghost" onClick={() => setConfirm(false)}>

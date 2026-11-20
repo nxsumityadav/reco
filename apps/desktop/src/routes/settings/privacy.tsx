@@ -36,7 +36,7 @@ export function PrivacySettings() {
           </Button>
         </div>
       </Section>
-      <Section title="Your data" description="Cases, files and memory are plain files on this Mac. Keys are in your Keychain.">
+      <Section title="Your data" description="Cases, files and memory are plain files on this Mac. Keys are encrypted and only open on this Mac.">
         <div>
           <Button
             variant="outline"

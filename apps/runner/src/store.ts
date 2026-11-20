@@ -28,7 +28,7 @@ export interface CaseRow {
   nextCheckAt?: string;
   allowedRecipients: string[];
   allowedDomains: string[];
-  model?: string; // provider id; default is the first saved model
+  model?: string; // "provider/model" or "provider"; default is the first saved provider
   paused?: boolean;
   createdAt: string;
   updatedAt: string;
@@ -88,7 +88,9 @@ export interface Settings {
   mode: "ask" | "auto_private" | "auto";
   paused: boolean;
   memoryAuto: boolean;
-  profile: { name: string; email: string; city: string };
+  profile: { name: string; email: string; city: string; state: string };
+  /** Onboarding answers. */
+  prefs: { tone: "polite" | "firm" | "very_firm"; language: string; shops: string[]; publicPosts: boolean };
   onboarded: boolean;
 }
 
@@ -96,7 +98,8 @@ const DEFAULT_SETTINGS: Settings = {
   mode: "ask",
   paused: false,
   memoryAuto: true,
-  profile: { name: "", email: "", city: "" },
+  profile: { name: "", email: "", city: "", state: "" },
+  prefs: { tone: "firm", language: "English", shops: [], publicPosts: true },
   onboarded: false,
 };
 
@@ -130,7 +133,7 @@ export class Store {
   // Settings
   settings(): Settings {
     const s = this.read<Partial<Settings>>("settings.json", {});
-    return { ...DEFAULT_SETTINGS, ...s, profile: { ...DEFAULT_SETTINGS.profile, ...s.profile } };
+    return { ...DEFAULT_SETTINGS, ...s, profile: { ...DEFAULT_SETTINGS.profile, ...s.profile }, prefs: { ...DEFAULT_SETTINGS.prefs, ...s.prefs } };
   }
   saveSettings(patch: Partial<Settings>) {
     const next = { ...this.settings(), ...patch };

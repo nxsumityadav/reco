@@ -1,12 +1,16 @@
-import { ArrowDown01Icon, ArrowUp02Icon, Attachment01Icon, Cancel01Icon, Tick02Icon } from "@hugeicons/core-free-icons";
+import { ArrowDown01Icon, ArrowUp02Icon, Attachment01Icon, Cancel01Icon, Loading03Icon, Mic01Icon, Search01Icon, Tick02Icon } from "@hugeicons/core-free-icons";
+import { invoke } from "@tauri-apps/api/core";
+import { toast } from "sonner";
 import { useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router";
 import { fileIcon } from "@/components/file-preview";
 import { Icon } from "@/components/icon";
 import { BrandLogo } from "@/components/reco";
 import { Button } from "@/components/ui/button";
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import { parseChoice, useAllModels } from "@/lib/models";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { isTauri } from "@/lib/native";
 import { useRunner } from "@/lib/runner";
 import { modeMeta, useStore, type AutonomyMode } from "@/lib/store";
 import { cn } from "@/lib/utils";
@@ -36,12 +40,15 @@ export function ModePicker() {
   );
 }
 
-/** Pick which connected model works this case. Lists only models the user actually added. */
-export function ModelPicker({ value, onChange }: { value?: string; onChange: (provider: string) => void }) {
+/** Pick any model from any connected provider. The default provider is listed first. */
+export function ModelPicker({ value, onChange }: { value?: string; onChange: (choice: string) => void }) {
   const { state, connecting } = useRunner();
   const navigate = useNavigate();
-  const models = state?.runner.models ?? [];
-  const current = models.find((m) => m.provider === value) ?? models[0];
+  const groups = useAllModels();
+  const [query, setQuery] = useState("");
+  const current = parseChoice(value, groups);
+  const total = groups.reduce((n, g) => n + g.models.length, 0);
+  const q = query.trim().toLowerCase();
 
   // Not connected yet: we don't know the models, so don't claim there are none.
   if (!state) {
@@ -51,7 +58,7 @@ export function ModelPicker({ value, onChange }: { value?: string; onChange: (pr
       </Button>
     );
   }
-  if (!models.length) {
+  if (!current) {
     return (
       <Button variant="ghost" size="sm" className="text-primary" onClick={() => navigate("/settings/models")}>
         Add a model
@@ -59,25 +66,52 @@ export function ModelPicker({ value, onChange }: { value?: string; onChange: (pr
     );
   }
   return (
-    <DropdownMenu>
+    <DropdownMenu onOpenChange={(o) => !o && setQuery("")}>
       <DropdownMenuTrigger asChild>
-        <Button variant="ghost" size="sm" className="max-w-[220px] gap-1.5 text-muted-foreground">
+        <Button variant="ghost" size="sm" className="max-w-[240px] gap-1.5 text-muted-foreground">
           <BrandLogo id={current.provider === "custom" ? undefined : current.provider} name={current.label} className="size-4 rounded-[4px]" />
           <span className="truncate">{current.model}</span>
           <Icon icon={ArrowDown01Icon} className="size-3.5 flex-none opacity-70" />
         </Button>
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="start" className="w-72 p-1.5">
-        {models.map((m) => (
-          <DropdownMenuItem key={m.provider} onSelect={() => onChange(m.provider)} className="gap-2.5 rounded-lg px-2.5 py-2">
-            <BrandLogo id={m.provider === "custom" ? undefined : m.provider} name={m.label} className="size-5 rounded-[5px]" />
-            <div className="min-w-0 flex-1 leading-tight">
-              <div className="truncate text-[13px] font-medium">{m.label}</div>
-              <div className="truncate text-[11px] text-muted-foreground">{m.model}</div>
-            </div>
-            <Icon icon={Tick02Icon} strokeWidth={2} className={cn("text-primary", m.provider !== current.provider && "invisible")} />
-          </DropdownMenuItem>
-        ))}
+      <DropdownMenuContent align="start" className="w-80 p-1.5">
+        {total > 10 && (
+          <div className="relative mb-1" onKeyDown={(e) => e.stopPropagation()}>
+            <Icon icon={Search01Icon} className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground" />
+            <input
+              autoFocus
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder="Search models"
+              className="h-8 w-full rounded-lg bg-secondary/70 pr-2 pl-8 text-[13px] outline-none placeholder:text-muted-foreground"
+            />
+          </div>
+        )}
+        <div className="max-h-[min(420px,55svh)] overflow-y-auto">
+          {groups.map((g, gi) => {
+            const list = g.models.filter((m) => !q || `${m.id} ${m.name} ${g.label}`.toLowerCase().includes(q));
+            if (!list.length && !g.loading) return null;
+            return (
+              <DropdownMenuGroup key={g.provider} className={cn(gi > 0 && "mt-1.5")}>
+                <DropdownMenuLabel className="flex items-center gap-2 px-2.5 py-1.5 text-[11px] font-medium text-muted-foreground">
+                  <BrandLogo id={g.provider === "custom" ? undefined : g.provider} name={g.label} className="size-3.5 rounded-[3px]" />
+                  {g.label}
+                  {gi === 0 && <span className="text-[10px] font-normal opacity-80">Default</span>}
+                  {g.loading && <Icon icon={Loading03Icon} className="ml-auto size-3 animate-spin" />}
+                </DropdownMenuLabel>
+                {list.map((m) => {
+                  const on = current.provider === g.provider && current.model === m.id;
+                  return (
+                    <DropdownMenuItem key={m.id} onSelect={() => onChange(`${g.provider}/${m.id}`)} className="gap-2.5 rounded-lg px-2.5 py-1.5">
+                      <span className="min-w-0 flex-1 truncate text-[13px]">{m.name}</span>
+                      <Icon icon={Tick02Icon} strokeWidth={2} className={cn("text-primary", !on && "invisible")} />
+                    </DropdownMenuItem>
+                  );
+                })}
+              </DropdownMenuGroup>
+            );
+          })}
+        </div>
         <DropdownMenuSeparator />
         <DropdownMenuItem onSelect={() => navigate("/settings/models")} className="rounded-lg px-2.5 py-2 text-[13px]">
           Manage models
@@ -103,7 +137,7 @@ export function Composer({
   className?: string;
   minRows?: number;
   model?: string;
-  onModel?: (provider: string) => void;
+  onModel?: (choice: string) => void;
   disabled?: boolean;
 }) {
   const [value, setValue] = useState("");
@@ -195,7 +229,6 @@ export function Composer({
         className="block w-full resize-none bg-transparent px-4 pt-3.5 pb-1 text-[15px] leading-relaxed outline-none placeholder:text-muted-foreground/80"
       />
       <div className="flex items-center gap-1 px-2.5 pb-2.5">
-        {onModel && <ModelPicker value={model} onChange={onModel} />}
         <input ref={picker} type="file" multiple hidden accept=".pdf,image/*,.txt,.eml" onChange={(e) => e.target.files && setFiles((f) => [...f, ...Array.from(e.target.files!)])} />
         <Tooltip>
           <TooltipTrigger asChild>
@@ -205,8 +238,30 @@ export function Composer({
           </TooltipTrigger>
           <TooltipContent>Attach invoice, photos or PDFs</TooltipContent>
         </Tooltip>
+        {onModel && <ModelPicker value={model} onChange={onModel} />}
         <div className="ml-auto flex items-center gap-1">
           <ModePicker />
+          {isTauri && (
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <Button
+                  variant="ghost"
+                  size="icon-sm"
+                  className="text-muted-foreground"
+                  aria-label="Dictate"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    ref.current?.focus();
+                    // macOS dictation types into the focused field, so focus first.
+                    requestAnimationFrame(() => void invoke("start_dictation").catch(() => toast("Turn on Dictation in System Settings → Keyboard")));
+                  }}
+                >
+                  <Icon icon={Mic01Icon} />
+                </Button>
+              </TooltipTrigger>
+              <TooltipContent>Dictate</TooltipContent>
+            </Tooltip>
+          )}
           <Button size="icon-sm" className="rounded-lg" disabled={!value.trim() || disabled} onClick={() => void submit()} aria-label="Send">
             <Icon icon={ArrowUp02Icon} strokeWidth={2} />
           </Button>

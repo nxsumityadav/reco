@@ -121,6 +121,7 @@ export function buildCaseGraph(o: BuildOptions) {
         mode: settings.mode,
         paused: settings.paused,
         memoryAuto: settings.memoryAuto,
+        publicPosts: settings.publicPosts,
         testingLocks: o.testingLocks ?? true,
         allowedRecipients: record.allowedRecipients,
         allowedDomains: record.allowedDomains,

@@ -1,5 +1,6 @@
 export { buildCaseGraph, CaseState, MAX_MODEL_STEPS, type Pause, type Resume } from "./graph";
 export { createModel, type ModelConfig } from "./model";
+export { ChatOpenCode, findOpenCode, localOpenCode, parseReply, renderPrompt, type OpenCodeClient } from "./opencode";
 export { decide, LIMITS, type AutonomyMode, type Decision, type Effect, type PolicyContext } from "./policy";
 export { systemPrompt, untrusted } from "./prompt";
 export type { BrowserSession, CaseFileText, Services } from "./services";

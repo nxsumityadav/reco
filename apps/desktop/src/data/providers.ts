@@ -9,9 +9,12 @@ export interface ProviderDef {
   keyUrl?: string;
   note?: string;
   custom?: boolean;
+  /** Runs on this Mac with no key (OpenCode). */
+  noKey?: boolean;
 }
 
 export const providers: ProviderDef[] = [
+  { id: "opencode-local", name: "OpenCode on this Mac", icon: ApiIcon, keyHint: "", keyUrl: "opencode.ai", note: "Free · no key", noKey: true },
   { id: "anthropic", name: "Anthropic", icon: ClaudeIcon, keyHint: "sk-ant-…", keyUrl: "console.anthropic.com", note: "Claude models" },
   { id: "openai", name: "OpenAI", icon: ChatGptIcon, keyHint: "sk-…", keyUrl: "platform.openai.com", note: "GPT models" },
   { id: "gemini", name: "Gemini", icon: GoogleGeminiIcon, keyHint: "AIza…", keyUrl: "aistudio.google.com", note: "Google's models" },

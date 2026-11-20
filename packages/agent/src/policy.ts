@@ -39,6 +39,8 @@ export interface PolicyContext {
   /** Counts toward the per-case daily cap. */
   sentToday: number;
   memoryAuto: boolean;
+  /** The user's onboarding answer. False blocks every public post, in every mode. */
+  publicPosts?: boolean;
 }
 
 export interface ToolCallInfo {
@@ -86,6 +88,10 @@ export function decide(call: ToolCallInfo, ctx: PolicyContext): Decision {
 
   if (ctx.paused && SIDE_EFFECTS.includes(call.effect)) {
     return { kind: "deny", reason: "All agents are paused." };
+  }
+
+  if (call.effect === "public_post" && ctx.publicPosts === false) {
+    return { kind: "deny", reason: "You chose never to post publicly. Change it in Settings → Autonomy." };
   }
 
   // Never automatic, in any mode.

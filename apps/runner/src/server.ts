@@ -4,7 +4,8 @@ import { cors } from "hono/cors";
 import { streamSSE } from "hono/streaming";
 import { extract } from "./extract";
 import type { Runner } from "./runs";
-import type { Store } from "./store";
+import { seedMemory } from "./onboarding";
+import type { Settings, Store } from "./store";
 
 type Listener = (e: { type: string; caseId?: string }) => void;
 
@@ -48,11 +49,26 @@ export function createServer(opts: { store: Store; runner: () => Runner; token: 
   // Settings and profile (non-secret)
   app.patch("/settings", async (c) => c.json(store.saveSettings(await c.req.json())));
 
+  // Finish onboarding: save the answers, then write what Reco learned to memory.
+  app.post("/onboarding", async (c) => {
+    const body = await c.req.json<Partial<Settings>>();
+    const cur = store.settings();
+    const next = store.saveSettings({
+      profile: { ...cur.profile, ...body.profile },
+      prefs: { ...cur.prefs, ...body.prefs },
+      ...(body.mode ? { mode: body.mode } : {}),
+      onboarded: true,
+    });
+    const memory = seedMemory(store, next);
+    listeners.forEach((l) => l({ type: "state" }));
+    return c.json({ settings: next, memory });
+  });
+
   // Cases
   app.post("/cases", async (c) => {
-    const { text, fileIds } = await c.req.json<{ text: string; fileIds?: string[] }>();
+    const { text, fileIds, model } = await c.req.json<{ text: string; fileIds?: string[]; model?: string }>();
     if (!text?.trim()) throw new Error("Describe the problem first");
-    return c.json(opts.runner().createCase(text.trim(), fileIds));
+    return c.json(opts.runner().createCase(text.trim(), fileIds, model));
   });
   app.get("/cases/:id", (c) => {
     const id = c.req.param("id");

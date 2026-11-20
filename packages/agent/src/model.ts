@@ -2,10 +2,11 @@ import { ChatAnthropic } from "@langchain/anthropic";
 import type { BaseChatModel } from "@langchain/core/language_models/chat_models";
 import { ChatGoogleGenerativeAI } from "@langchain/google-genai";
 import { ChatOpenAI } from "@langchain/openai";
+import { ChatOpenCode, localOpenCode } from "./opencode";
 
 /** The user's own provider, key and model. Decrypted from Vault only for the duration of a run. */
 export interface ModelConfig {
-  provider: "anthropic" | "openai" | "gemini" | "openrouter" | "deepseek" | "mistral" | "sarvam" | "opencode" | "custom";
+  provider: "anthropic" | "openai" | "gemini" | "openrouter" | "deepseek" | "mistral" | "sarvam" | "opencode" | "opencode-local" | "custom";
   model: string;
   apiKey: string;
   baseUrl?: string;
@@ -28,6 +29,9 @@ export function createModel(c: ModelConfig): BaseChatModel {
       return new ChatGoogleGenerativeAI({ model: c.model, apiKey: c.apiKey, ...common });
     case "openai":
       return new ChatOpenAI({ model: c.model, apiKey: c.apiKey, ...common });
+    case "opencode-local":
+      // The user's own OpenCode install: no key, see opencode.ts.
+      return new ChatOpenCode(localOpenCode(), c.model);
     default: {
       // Sarvam serves sarvam-105b* on v1 and its open-weight models on v2.
       const baseURL =

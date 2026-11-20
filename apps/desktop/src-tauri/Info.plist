@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>NSLocationUsageDescription</key>
+  <string>Reco fills in your city so it knows which consumer commission and local rules apply to you. Your location isn't saved or sent anywhere.</string>
+  <key>NSLocationWhenInUseUsageDescription</key>
+  <string>Reco fills in your city so it knows which consumer commission and local rules apply to you. Your location isn't saved or sent anywhere.</string>
+</dict>
+</plist>

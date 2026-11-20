@@ -161,6 +161,33 @@ test("a real case: intake, case naming, clarifying question with upload, resume,
   assert.equal(state.approvals.length, 0);
 });
 
+test("onboarding answers become memory, and never include private details", async () => {
+  const r = await api("/onboarding", {
+    method: "POST",
+    body: JSON.stringify({
+      profile: { name: "Asha Rao", email: "asha@example.com", city: "Pune", state: "Maharashtra" },
+      prefs: { tone: "firm", language: "English", shops: ["Flipkart", "Swiggy"], publicPosts: false },
+    }),
+  });
+  assert.equal(r.settings.onboarded, true);
+  assert.deepEqual(r.memory, ["profile.md", "preferences.md"]);
+  const m = await api("/memory");
+  const file = (p: string) => m.files.find((f: { path: string }) => f.path === p)?.content ?? "";
+  assert.match(file("profile.md"), /Lives in Pune, Maharashtra, India/);
+  assert.match(file("profile.md"), /Maharashtra State Consumer Disputes Redressal Commission/);
+  assert.match(file("preferences.md"), /Shops most at Flipkart, Swiggy/);
+  assert.match(file("preferences.md"), /Never post publicly/);
+  assert.ok(!JSON.stringify(m.files).includes("asha@example.com"), "email stays out of memory");
+  assert.match(file("MEMORY.md"), /\(profile\.md\)/);
+  assert.match(file("MEMORY.md"), /\(preferences\.md\)/);
+
+  // Running it again doesn't duplicate facts.
+  await api("/onboarding", { method: "POST", body: JSON.stringify({}) });
+  const again = await api("/memory");
+  const profile = again.files.find((f: { path: string }) => f.path === "profile.md").content as string;
+  assert.equal(profile.match(/Lives in Pune/g)?.length, 1);
+});
+
 test("memory files are real markdown on disk and editable", async () => {
   await api("/memory", { method: "PUT", body: JSON.stringify({ path: "preferences.md", content: "# Preferences\n\n- Firm and polite\n" }) });
   const m = await api("/memory");

@@ -81,3 +81,10 @@ test("rate limits stop runaway sending", () => {
 test("MCP and unclassified tools always ask", () => {
   assert.equal(decide({ name: "mcp_orders_cancel", effect: "external" }, { ...base, mode: "auto" }).kind, "ask");
 });
+
+test("choosing never to post publicly blocks posts in every mode", () => {
+  for (const mode of ["ask", "auto_private", "auto"] as const) {
+    assert.equal(decide({ name: "twitter_post", effect: "public_post" }, { ...base, mode, publicPosts: false }).kind, "deny");
+  }
+  assert.equal(decide({ name: "twitter_post", effect: "public_post" }, { ...base, mode: "auto", publicPosts: true }).kind, "allow");
+});

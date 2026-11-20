@@ -213,7 +213,7 @@ export class Runner {
         get: async () => {
           const st = s.settings();
           const c = s.case(caseId);
-          return { userName: st.profile.name || "the customer", mode: st.mode, paused: st.paused || !!c?.paused, memoryAuto: st.memoryAuto };
+          return { userName: st.profile.name || "the customer", mode: st.mode, paused: st.paused || !!c?.paused, memoryAuto: st.memoryAuto, publicPosts: st.prefs.publicPosts };
         },
       },
     };
@@ -314,14 +314,17 @@ export class Runner {
     return { ...g, tool: wrapped };
   }
 
+  /** The case's model: "provider/model" (any model of a saved provider), "provider", or the default. */
   private model(c: CaseRow) {
-    const m = this.secrets.models.find((x) => x.provider === c.model) ?? this.secrets.models[0];
+    const [provider, ...rest] = (c.model ?? "").split("/");
+    const m = this.secrets.models.find((x) => x.provider === provider) ?? this.secrets.models[0];
     if (!m) return null;
-    return createModel(m);
+    const override = m.provider === provider ? rest.join("/") : "";
+    return createModel(override ? { ...m, model: override } : m);
   }
 
   /** Start a new case from the user's first message. */
-  createCase(text: string, fileIds: string[] = []): CaseRow {
+  createCase(text: string, fileIds: string[] = [], model?: string): CaseRow {
     const now = new Date().toISOString();
     const c: CaseRow = {
       id: crypto.randomUUID().slice(0, 12),
@@ -334,6 +337,7 @@ export class Runner {
       allowedDomains: [],
       createdAt: now,
       updatedAt: now,
+      ...(model ? { model } : {}),
     };
     this.store.saveCase(c);
     for (const f of fileIds) this.reassignFile(f, c.id);

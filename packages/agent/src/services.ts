@@ -85,6 +85,7 @@ export interface Services {
       mode: "ask" | "auto_private" | "auto";
       paused: boolean;
       memoryAuto: boolean;
+      publicPosts?: boolean;
     }>;
   };
 }

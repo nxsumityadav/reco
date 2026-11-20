@@ -193,13 +193,9 @@ function Sidebar({ onClose }: { onClose: () => void }) {
 
   return (
     <>
-      <div data-tauri-drag-region className={cn("flex h-12 flex-none items-center gap-2 px-3", isTauri && "pl-[84px]")}>
-        {!isTauri && (
-          <>
-            <Logo className="size-6" />
-            <span className="font-serif text-[17px] font-semibold tracking-tight">Reco</span>
-          </>
-        )}
+      <div data-tauri-drag-region className={cn("flex h-12 flex-none items-center gap-2 px-3", isTauri && "pl-[82px]")}>
+        <Logo className="pointer-events-none size-[22px]" />
+        <span data-tauri-drag-region className="font-serif text-[17px] font-semibold tracking-tight">Reco</span>
         <Button variant="ghost" size="icon-sm" className="ml-auto text-muted-foreground" onClick={onClose} aria-label="Hide sidebar">
           <Icon icon={SidebarLeftIcon} />
         </Button>

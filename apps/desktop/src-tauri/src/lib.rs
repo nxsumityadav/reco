@@ -1,11 +1,18 @@
 //! Reco desktop shell.
 //!
-//! Secrets (model API keys, Composio, browser and search provider keys) never live in the web layer.
-//! They are kept together in one Keychain item (see `Secrets`).
-//! The UI hands a key over once; Rust tests it against the provider, then stores it in the
-//! macOS Keychain. Only non-secret metadata (provider, model, last 4 characters) comes back.
+//! Secrets (model API keys, Composio, browser and search provider keys, private profile details)
+//! never live in the web layer. The UI hands a key over once; Rust tests it against the provider,
+//! then stores it in `secrets.bin` in Reco's data folder, encrypted with AES-256-GCM. The key for
+//! that file is derived from this Mac's hardware ID, so a copy in a backup or on another Mac can't
+//! be opened. Only non-secret metadata (provider, model, last 4 characters) goes back to the UI.
+//!
+//! Older builds used the macOS Keychain. Those keys move into the file once, then leave the Keychain.
+
+#[cfg(target_os = "macos")]
+mod location;
 
 use serde::{Deserialize, Serialize};
+use std::path::PathBuf;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 const SERVICE: &str = "app.reco.desktop";
@@ -35,11 +42,7 @@ struct StoredSecret {
     base_url: Option<String>,
 }
 
-/// Every secret Reco keeps, in ONE Keychain item.
-///
-/// macOS ties a Keychain item to the signature of the app that created it. Builds signed ad hoc
-/// get a new signature each time, so after an update macOS asks before each item can be read.
-/// One item means at most one "Always Allow" per new build instead of one per key.
+/// Every secret Reco keeps, in one encrypted file (see `seal`).
 #[derive(Serialize, Deserialize, Clone, Default)]
 struct Secrets {
     #[serde(default)]
@@ -52,17 +55,88 @@ struct Secrets {
     vault: std::collections::HashMap<String, String>,
 }
 
-const SECRETS: &str = "secrets-v1";
+const SECRETS: &str = "secrets-v1"; // the old Keychain item, read once to migrate
+const MAGIC: &[u8; 5] = b"RECO1";
+static DATA_DIR: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+static MACHINE: std::sync::OnceLock<String> = std::sync::OnceLock::new();
 static CACHE: std::sync::Mutex<Option<Secrets>> = std::sync::Mutex::new(None);
 static LOADING: std::sync::Mutex<()> = std::sync::Mutex::new(());
-/// Last Keychain failure (e.g. the user clicked Deny), shown in the app.
-static KEYCHAIN_ERROR: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+/// Last storage problem, shown in the app.
+static STORE_ERROR: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
 
-fn entry(account: &str) -> Result<keyring::Entry, String> {
-    keyring::Entry::new(SERVICE, account).map_err(|e| format!("Keychain unavailable: {e}"))
+fn secrets_path() -> Result<PathBuf, String> {
+    DATA_DIR.get().map(|d| d.join("secrets.bin")).ok_or_else(|| "Reco's data folder isn't ready yet".into())
 }
 
-/// Read the one-item store once per launch (this is where macOS may ask for permission).
+/// This Mac's hardware UUID. Stable across restarts and updates, different on every Mac.
+fn machine_id() -> Result<String, String> {
+    if let Some(m) = MACHINE.get() {
+        return Ok(m.clone());
+    }
+    let out = std::process::Command::new("/usr/sbin/ioreg")
+        .args(["-rd1", "-c", "IOPlatformExpertDevice"])
+        .output()
+        .map_err(|e| format!("Couldn't read this Mac's ID: {e}"))?;
+    let id = String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .find(|l| l.contains("\"IOPlatformUUID\""))
+        .and_then(|l| l.split('"').nth(3))
+        .map(str::to_string)
+        .filter(|s| s.len() >= 16)
+        .ok_or_else(|| "Couldn't read this Mac's ID".to_string())?;
+    Ok(MACHINE.get_or_init(|| id).clone())
+}
+
+fn derive_key(machine: &str, salt: &[u8]) -> [u8; 32] {
+    let mut k = [0u8; 32];
+    hkdf::Hkdf::<sha2::Sha256>::new(Some(salt), machine.as_bytes())
+        .expand(b"reco secrets v1", &mut k)
+        .expect("32 bytes is a valid HKDF length");
+    k
+}
+
+/// File layout: "RECO1" | salt (16) | nonce (12) | AES-256-GCM ciphertext and tag.
+fn seal(machine: &str, plain: &[u8]) -> Result<Vec<u8>, String> {
+    use aes_gcm::aead::{rand_core::RngCore, Aead, AeadCore, KeyInit, OsRng, Payload};
+    let mut salt = [0u8; 16];
+    OsRng.try_fill_bytes(&mut salt).map_err(|_| "No secure randomness available".to_string())?;
+    let nonce = aes_gcm::Aes256Gcm::generate_nonce(&mut OsRng);
+    let cipher = aes_gcm::Aes256Gcm::new(&derive_key(machine, &salt).into());
+    let ct = cipher.encrypt(&nonce, Payload { msg: plain, aad: MAGIC }).map_err(|_| "Couldn't encrypt your keys".to_string())?;
+    let mut out = MAGIC.to_vec();
+    out.extend_from_slice(&salt);
+    out.extend_from_slice(&nonce);
+    out.extend_from_slice(&ct);
+    Ok(out)
+}
+
+fn unseal(machine: &str, data: &[u8]) -> Result<Vec<u8>, String> {
+    use aes_gcm::aead::{Aead, KeyInit, Payload};
+    let bad = || "Reco's saved keys can't be opened on this Mac. Delete them in Settings → Profile, then add them again.".to_string();
+    if data.len() < MAGIC.len() + 16 + 12 + 16 || &data[..MAGIC.len()] != MAGIC {
+        return Err(bad());
+    }
+    let (salt, rest) = data[MAGIC.len()..].split_at(16);
+    let (nonce, ct) = rest.split_at(12);
+    let cipher = aes_gcm::Aes256Gcm::new(&derive_key(machine, salt).into());
+    cipher.decrypt(nonce.into(), Payload { msg: ct, aad: MAGIC }).map_err(|_| bad())
+}
+
+/// Write atomically, readable only by you.
+fn write_secrets(s: &Secrets) -> Result<(), String> {
+    use std::io::Write;
+    use std::os::unix::fs::OpenOptionsExt;
+    let path = secrets_path()?;
+    let json = serde_json::to_vec(s).map_err(|e| e.to_string())?;
+    let sealed = seal(&machine_id()?, &json)?;
+    let tmp = path.with_extension("tmp");
+    let mut f = std::fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(&tmp).map_err(|e| format!("Couldn't save your keys: {e}"))?;
+    f.write_all(&sealed).and_then(|_| f.sync_all()).map_err(|e| format!("Couldn't save your keys: {e}"))?;
+    std::fs::rename(&tmp, &path).map_err(|e| format!("Couldn't save your keys: {e}"))
+}
+
+/// Read the encrypted file once per launch. No system prompts, except a one-time move out of the
+/// Keychain for people upgrading from a build that stored keys there.
 fn secrets() -> Result<Secrets, String> {
     if let Some(s) = CACHE.lock().unwrap().clone() {
         return Ok(s);
@@ -71,16 +145,22 @@ fn secrets() -> Result<Secrets, String> {
     if let Some(s) = CACHE.lock().unwrap().clone() {
         return Ok(s);
     }
-    let loaded = match entry(SECRETS)?.get_password() {
-        Ok(raw) => serde_json::from_str(&raw).map_err(|_| "Reco's saved keys are unreadable. Remove them in Settings and add them again.".to_string())?,
-        Err(keyring::Error::NoEntry) => migrate_legacy(),
-        Err(e) => {
-            let msg = format!("Reco can't read your saved keys from the Keychain ({e}). Reopen Reco and click Always Allow.");
-            *KEYCHAIN_ERROR.lock().unwrap() = Some(msg.clone());
-            return Err(msg);
+    let path = secrets_path()?;
+    let loaded = match std::fs::read(&path) {
+        Ok(bytes) => {
+            let plain = unseal(&machine_id()?, &bytes).inspect_err(|e| *STORE_ERROR.lock().unwrap() = Some(e.clone()))?;
+            serde_json::from_slice(&plain).map_err(|_| "Reco's saved keys are unreadable. Delete them in Settings → Profile and add them again.".to_string())?
         }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            let (s, from_keychain) = migrate_from_keychain();
+            write_secrets(&s)?;
+            if from_keychain {
+                delete_keychain_items();
+            }
+            s
+        }
+        Err(e) => return Err(format!("Couldn't open Reco's saved keys: {e}")),
     };
-    *KEYCHAIN_ERROR.lock().unwrap() = None;
     *CACHE.lock().unwrap() = Some(loaded.clone());
     Ok(loaded)
 }
@@ -88,13 +168,33 @@ fn secrets() -> Result<Secrets, String> {
 fn update(f: impl FnOnce(&mut Secrets)) -> Result<(), String> {
     let mut s = secrets()?;
     f(&mut s);
-    let json = serde_json::to_string(&s).map_err(|e| e.to_string())?;
-    entry(SECRETS)?.set_password(&json).map_err(|e| format!("Couldn't write to the Keychain: {e}"))?;
+    write_secrets(&s)?;
+    *STORE_ERROR.lock().unwrap() = None;
     *CACHE.lock().unwrap() = Some(s);
     Ok(())
 }
 
-/// Older builds stored one Keychain item per key. Fold them into the single item, once.
+fn entry(account: &str) -> Result<keyring::Entry, String> {
+    keyring::Entry::new(SERVICE, account).map_err(|e| format!("Keychain unavailable: {e}"))
+}
+
+/// Keys saved by older builds. Returns what was found and whether anything came from the Keychain.
+fn migrate_from_keychain() -> (Secrets, bool) {
+    match entry(SECRETS).map(|e| e.get_password()) {
+        Ok(Ok(raw)) => (serde_json::from_str(&raw).unwrap_or_default(), true),
+        Ok(Err(keyring::Error::NoEntry)) => {
+            let s = migrate_legacy();
+            let found = !s.index.is_empty() || !s.services.is_empty() || !s.vault.is_empty();
+            (s, found)
+        }
+        _ => {
+            *STORE_ERROR.lock().unwrap() = Some("Reco couldn't bring over the keys saved in your Keychain. Add them again in Settings.".into());
+            (Secrets::default(), false)
+        }
+    }
+}
+
+/// The first builds stored one Keychain item per key.
 fn migrate_legacy() -> Secrets {
     let get = |acct: &str| entry(acct).ok().and_then(|e| e.get_password().ok());
     let mut s = Secrets::default();
@@ -117,19 +217,12 @@ fn migrate_legacy() -> Secrets {
             s.vault.insert(f.to_string(), v);
         }
     }
-    let found = !s.index.is_empty() || !s.services.is_empty() || !s.vault.is_empty();
-    if found {
-        if let Ok(json) = serde_json::to_string(&s) {
-            if entry(SECRETS).and_then(|e| e.set_password(&json).map_err(|e| e.to_string())).is_ok() {
-                delete_legacy();
-            }
-        }
-    }
     s
 }
 
-fn delete_legacy() {
-    let mut accts: Vec<String> = vec![INDEX.into()];
+/// Remove every Keychain item Reco ever made, so no copy of a key is left behind there.
+fn delete_keychain_items() {
+    let mut accts: Vec<String> = vec![SECRETS.into(), INDEX.into()];
     accts.extend(["anthropic", "openai", "gemini", "openrouter", "deepseek", "mistral", "sarvam", "opencode", "custom"].iter().map(|p| format!("provider:{p}")));
     accts.extend(SERVICES.iter().map(|k| format!("service:{k}")));
     accts.extend(VAULT_FIELDS.iter().map(|f| format!("vault:{f}")));
@@ -334,15 +427,39 @@ fn resolve_key(provider: &str, api_key: Option<String>, base_url: Option<String>
     }
 }
 
+/// "OpenCode on this Mac": the user's own OpenCode install, free models, no key.
+const LOCAL_OPENCODE: &str = "opencode-local";
+
+/// Free models the installed OpenCode can use, best default first.
+async fn local_opencode_models() -> Result<Vec<ModelInfo>, String> {
+    if detect_opencode().is_none() {
+        return Err("OpenCode isn't installed on this Mac. Get it from opencode.ai, then try again.".into());
+    }
+    let mut ids: Vec<String> = opencode_models()
+        .await
+        .into_iter()
+        .filter_map(|m| m.strip_prefix("opencode/").map(String::from))
+        .filter(|id| id == "big-pickle" || id.ends_with("-free"))
+        .collect();
+    ids.sort_by_key(|id| (id != "big-pickle", id.clone()));
+    if ids.is_empty() {
+        return Err("OpenCode is installed but lists no free models. Open OpenCode once, then try again.".into());
+    }
+    Ok(ids.into_iter().map(|id| ModelInfo { name: id.trim_end_matches("-free").replace('-', " "), id }).collect())
+}
+
 /// Test a key and return the models it can use. With no key, re-tests the saved one.
 #[tauri::command]
 async fn list_models(provider: String, api_key: Option<String>, base_url: Option<String>) -> Result<Vec<ModelInfo>, String> {
+    if provider == LOCAL_OPENCODE {
+        return local_opencode_models().await;
+    }
     let (key, base_url) = resolve_key(&provider, api_key, base_url)?;
     let base = base_for(&provider, base_url.as_deref())?;
     fetch_models(&provider, &base, &key).await
 }
 
-/// Re-verifies the key and model, then stores the key in the Keychain.
+/// Re-verifies the key and model, then stores the key encrypted.
 #[tauri::command]
 async fn save_provider(
     provider: String,
@@ -351,6 +468,19 @@ async fn save_provider(
     base_url: Option<String>,
     model: String,
 ) -> Result<SavedProvider, String> {
+    if provider == LOCAL_OPENCODE {
+        if !local_opencode_models().await?.iter().any(|m| m.id == model) {
+            return Err("That model isn't available in your OpenCode".into());
+        }
+        let saved = SavedProvider { provider: provider.clone(), label, base_url: None, model, last4: String::new(), saved_at: now() };
+        let row = saved.clone();
+        update(move |s| {
+            s.providers.insert(provider.clone(), StoredSecret { api_key: String::new(), base_url: None });
+            s.index.retain(|p| p.provider != provider);
+            s.index.push(row);
+        })?;
+        return Ok(saved);
+    }
     let (key, base_url) = resolve_key(&provider, api_key, base_url)?;
     let base = base_for(&provider, base_url.as_deref())?;
     let models = fetch_models(&provider, &base, &key).await?;
@@ -375,6 +505,54 @@ async fn save_provider(
 #[tauri::command]
 async fn list_saved_providers() -> Vec<SavedProvider> {
     read_index()
+}
+
+/// Move a provider to the front of the list: the first one is the default for new cases.
+fn make_default(index: &mut Vec<SavedProvider>, provider: &str) -> bool {
+    match index.iter().position(|p| p.provider == provider) {
+        Some(i) => {
+            let row = index.remove(i);
+            index.insert(0, row);
+            true
+        }
+        None => false,
+    }
+}
+
+#[tauri::command]
+async fn set_default_provider(provider: String) -> Result<(), String> {
+    if !secrets()?.index.iter().any(|p| p.provider == provider) {
+        return Err("That provider isn't connected".into());
+    }
+    update(|s| {
+        make_default(&mut s.index, &provider);
+    })
+}
+
+/// Switch a provider's model using the key already saved: no need to paste it again.
+#[tauri::command]
+async fn set_provider_model(provider: String, model: String) -> Result<SavedProvider, String> {
+    let secret = read_secret(&provider)?;
+    let models = if provider == LOCAL_OPENCODE {
+        local_opencode_models().await?
+    } else {
+        let base = base_for(&provider, secret.base_url.as_deref())?;
+        fetch_models(&provider, &base, &secret.api_key).await?
+    };
+    if !models.iter().any(|m| m.id == model) {
+        return Err("That model isn't available for this key".into());
+    }
+    if provider == "sarvam" && model != "sarvam-105b" {
+        sarvam_ping(&http()?, &secret.api_key, &model).await?;
+    }
+    let mut out = None;
+    update(|s| {
+        if let Some(p) = s.index.iter_mut().find(|p| p.provider == provider) {
+            p.model = model.clone();
+            out = Some(p.clone());
+        }
+    })?;
+    out.ok_or_else(|| "That provider isn't connected".into())
 }
 
 #[tauri::command]
@@ -431,7 +609,7 @@ async fn opencode_models() -> Vec<String> {
 }
 
 /// Services whose keys the user can bring. Each one is verified with a real request
-/// before it's saved, so a typo or a random string never ends up in the Keychain.
+/// before it's saved, so a typo or a random string is never saved.
 const SERVICES: &[&str] = &["composio", "tinyfish", "firecrawl", "tavily", "exa", "brave", "browserbase", "steel"];
 
 fn check_service(service: &str) -> Result<(), String> {
@@ -473,7 +651,7 @@ async fn verify_service_key(service: &str, key: &str) -> Result<(), String> {
     }
 }
 
-/// Verifies the key with the service, then stores it in the Keychain. Returns the last 4 characters.
+/// Verifies the key with the service, then stores it encrypted. Returns the last 4 characters.
 #[tauri::command]
 async fn save_service_key(service: String, api_key: String) -> Result<String, String> {
     let key = api_key.trim().to_string();
@@ -602,8 +780,8 @@ fn runner_script(app: &tauri::AppHandle) -> Option<std::path::PathBuf> {
     dev.is_file().then_some(dev)
 }
 
-/// Everything the runner needs from the Keychain, as JSON for its environment.
-/// `None` until the Keychain has been read (it may be waiting for the user's permission).
+/// Everything the runner needs from the saved keys, as JSON for its environment.
+/// `None` until they've been read.
 fn secrets_json() -> Option<String> {
     let s = CACHE.lock().unwrap().clone()?;
     let models: Vec<serde_json::Value> = s
@@ -619,7 +797,7 @@ fn secrets_json() -> Option<String> {
 
 fn start_runner(app: &tauri::AppHandle) {
     use tauri::Manager;
-    // Gather everything slow (Keychain reads) before taking the lock.
+    // Gather everything before taking the lock.
     let node = find_node();
     let script = runner_script(app);
     let data = app.path().app_data_dir().unwrap_or_else(|_| std::env::temp_dir().join("reco"));
@@ -656,6 +834,7 @@ fn start_runner(app: &tauri::AppHandle) {
         .env("RECO_DATA_DIR", &data)
         .env("RECO_SECRETS", secrets)
         .env("RECO_PARENT", "app")
+        .env("RECO_OPENCODE_BIN", detect_opencode().unwrap_or_default())
         .stdin(std::process::Stdio::piped()) // the runner exits when this pipe closes (app quit)
         .stdout(out)
         .stderr(err)
@@ -707,13 +886,13 @@ struct RunnerInfo {
     token: Option<String>,
     error: Option<String>,
     generation: u64,
-    /// "loading" while macOS may be asking for permission, "ready", or "error".
+    /// Saved keys: "loading", "ready", or "error".
     keychain: &'static str,
     keychain_error: Option<String>,
 }
 
 fn keychain_status() -> (&'static str, Option<String>) {
-    if let Some(e) = KEYCHAIN_ERROR.lock().unwrap().clone() {
+    if let Some(e) = STORE_ERROR.lock().unwrap().clone() {
         ("error", Some(e))
     } else if CACHE.lock().unwrap().is_some() {
         ("ready", None)
@@ -735,15 +914,16 @@ fn runner_info() -> RunnerInfo {
     }
 }
 
-/// Delete account: every model key, service key and private detail Reco stored in the Keychain.
+/// Delete account: every model key, service key and private detail Reco stored.
 #[tauri::command]
 async fn delete_all_keys() -> Result<(), String> {
-    match entry(SECRETS)?.delete_credential() {
-        Ok(()) | Err(keyring::Error::NoEntry) => {}
+    match std::fs::remove_file(secrets_path()?) {
+        Ok(()) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
         Err(e) => return Err(format!("Couldn't remove your keys: {e}")),
     }
-    delete_legacy();
     *CACHE.lock().unwrap() = Some(Secrets::default());
+    *STORE_ERROR.lock().unwrap() = None;
     Ok(())
 }
 
@@ -752,6 +932,48 @@ async fn delete_all_keys() -> Result<(), String> {
 fn data_dir(app: tauri::AppHandle) -> Result<String, String> {
     use tauri::Manager;
     app.path().app_data_dir().map(|p| p.to_string_lossy().to_string()).map_err(|e| e.to_string())
+}
+
+/// One location reading for onboarding ("Use my location"). Returns [latitude, longitude].
+#[tauri::command]
+async fn locate(app: tauri::AppHandle) -> Result<(f64, f64), String> {
+    #[cfg(target_os = "macos")]
+    {
+        let (tx, rx) = std::sync::mpsc::channel();
+        app.run_on_main_thread(move || location::start(tx)).map_err(|e| e.to_string())?;
+        tauri::async_runtime::spawn_blocking(move || rx.recv_timeout(Duration::from_secs(30)))
+            .await
+            .map_err(|e| e.to_string())?
+            .unwrap_or_else(|_| Err("Couldn't get your location in time. Pick your state and city instead.".into()))
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = app;
+        Err("Location isn't available here. Pick your state and city instead.".into())
+    }
+}
+
+/// Start macOS dictation in the focused text field (same as pressing the dictation key).
+/// macOS shows its own mic and handles the speech; the text lands in the field.
+#[tauri::command]
+fn start_dictation(app: tauri::AppHandle) -> Result<(), String> {
+    #[cfg(target_os = "macos")]
+    {
+        app.run_on_main_thread(|| {
+            if let Some(mtm) = objc2::MainThreadMarker::new() {
+                let ns = objc2_app_kit::NSApplication::sharedApplication(mtm);
+                unsafe {
+                    ns.sendAction_to_from(objc2::sel!(startDictation:), None, None);
+                }
+            }
+        })
+        .map_err(|e| e.to_string())
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = app;
+        Err("Dictation is available in the Mac app".into())
+    }
 }
 
 /// Restart with fresh keys after the user adds or removes one. Runs off the main thread.
@@ -770,15 +992,18 @@ pub fn run() {
             #[cfg(desktop)]
             app.handle().plugin(tauri_plugin_updater::Builder::new().build())?;
             // Start the runner in the background so the window opens immediately.
+            {
+                use tauri::Manager;
+                let dir = app.path().app_data_dir().unwrap_or_else(|_| std::env::temp_dir().join("reco"));
+                let _ = std::fs::create_dir_all(&dir);
+                let _ = DATA_DIR.set(dir);
+            }
             let handle = app.handle().clone();
             std::thread::spawn(move || {
-                // Start right away so the app is usable even while macOS asks about the Keychain…
+                // Reading the keys is instant, except the one-time move out of the Keychain.
+                let _ = secrets();
                 start_runner(&handle);
                 watch_runner(handle.clone());
-                // …then read the keys (this may wait for "Always Allow") and restart with them.
-                if secrets().is_ok() {
-                    start_runner(&handle);
-                }
             });
             if cfg!(debug_assertions) {
                 app.handle().plugin(tauri_plugin_log::Builder::default().level(log::LevelFilter::Info).build())?;
@@ -790,6 +1015,8 @@ pub fn run() {
             save_provider,
             list_saved_providers,
             delete_provider,
+            set_default_provider,
+            set_provider_model,
             detect_opencode,
             save_vault_field,
             vault_status,
@@ -797,6 +1024,8 @@ pub fn run() {
             delete_all_keys,
             data_dir,
             restart_runner,
+            locate,
+            start_dictation,
             opencode_models,
             save_service_key,
             service_key_status,
@@ -819,6 +1048,32 @@ mod tests {
         assert!(validate_base("http://api.example.com/v1").is_err());
         assert!(validate_base("ftp://example.com").is_err());
         assert!(validate_base("not a url").is_err());
+    }
+
+    #[test]
+    fn secrets_file_opens_only_on_the_same_mac() {
+        let sealed = seal("AAAA-1111-BBBB-2222", b"{\"k\":\"sk-test\"}").unwrap();
+        assert!(!sealed.windows(7).any(|w| w == b"sk-test"), "nothing readable in the file");
+        assert_eq!(unseal("AAAA-1111-BBBB-2222", &sealed).unwrap(), b"{\"k\":\"sk-test\"}");
+        assert!(unseal("CCCC-3333-DDDD-4444", &sealed).is_err(), "another Mac can't open it");
+        let mut tampered = sealed.clone();
+        *tampered.last_mut().unwrap() ^= 1;
+        assert!(unseal("AAAA-1111-BBBB-2222", &tampered).is_err(), "edits are detected");
+        assert_ne!(seal("AAAA-1111-BBBB-2222", b"x").unwrap(), seal("AAAA-1111-BBBB-2222", b"x").unwrap(), "fresh salt and nonce each time");
+    }
+
+    #[test]
+    fn this_macs_id_is_readable() {
+        assert!(machine_id().unwrap().len() >= 16);
+    }
+
+    #[test]
+    fn default_provider_moves_to_the_front() {
+        let row = |p: &str| SavedProvider { provider: p.into(), label: p.into(), base_url: None, model: "m".into(), last4: "1234".into(), saved_at: 0 };
+        let mut list = vec![row("sarvam"), row("opencode"), row("gemini")];
+        assert!(make_default(&mut list, "gemini"));
+        assert_eq!(list.iter().map(|p| p.provider.as_str()).collect::<Vec<_>>(), ["gemini", "sarvam", "opencode"]);
+        assert!(!make_default(&mut list, "openai"));
     }
 
     #[test]

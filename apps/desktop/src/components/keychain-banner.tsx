@@ -5,8 +5,8 @@ import { useRunner } from "@/lib/runner";
 import { cn } from "@/lib/utils";
 
 /**
- * After an update, macOS may ask before Reco can read its saved keys. Say so plainly instead of
- * showing an app with no models. Appears only if the wait is longer than a moment.
+ * Saved keys load instantly. The one exception is the one-time move out of the Keychain for people
+ * coming from an older build, when macOS asks first. Appears only if the wait is longer than a moment.
  */
 export function KeychainBanner({ className }: { className?: string }) {
   const { keychain } = useRunner();
@@ -30,8 +30,8 @@ export function KeychainBanner({ className }: { className?: string }) {
     <div className={cn("glass arrive flex items-start gap-2.5 rounded-xl px-3.5 py-2.5 text-[13px]", className)}>
       <Icon icon={SecurityLockIcon} className="mt-0.5 size-4 text-primary" />
       <span>
-        <span className="font-medium">Waiting for your Keychain.</span>{" "}
-        <span className="text-muted-foreground">If macOS asks whether Reco can use its saved keys, click Always Allow.</span>
+        <span className="font-medium">Moving your keys out of the Keychain.</span>{" "}
+        <span className="text-muted-foreground">macOS asks one last time. Click Always Allow.</span>
       </span>
     </div>
   );

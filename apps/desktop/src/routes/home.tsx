@@ -49,8 +49,7 @@ export function HomeRoute() {
             if (!api) return;
             try {
               const up = files.length ? await api.upload(files) : [];
-              const c = await api.createCase(text, up.map((f) => f.id));
-              if (model) await api.patchCase(c.id, { model });
+              const c = await api.createCase(text, up.map((f) => f.id), model);
               navigate(`/cases/${c.id}`);
             } catch (e) {
               toast.error(errorText(e));

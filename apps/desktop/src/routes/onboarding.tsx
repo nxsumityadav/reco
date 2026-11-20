@@ -10,7 +10,9 @@ import { Label } from "@/components/ui/label";
 import type { AutonomyMode } from "@/lib/store";
 import { errorText, native } from "@/lib/native";
 import { KeychainBanner } from "@/components/keychain-banner";
-import { useRunner } from "@/lib/runner";
+import { PlacePicker } from "@/components/place-picker";
+import { Segmented, type SegmentOption } from "@/components/segmented";
+import { useRunner, type Prefs } from "@/lib/runner";
 import { KeyDialog } from "@/routes/settings/connectors";
 import { AddProviderDialog } from "@/routes/settings/models";
 import { modeMeta, useStore } from "@/lib/store";
@@ -18,8 +20,37 @@ import { cn } from "@/lib/utils";
 
 
 type SlotKey = "model" | "search" | "browser" | "apps";
-type Step = "welcome" | "mode" | SlotKey | "you" | "done";
-const order: Step[] = ["welcome", "mode", "model", "search", "browser", "apps", "you", "done"];
+type Step = "welcome" | "mode" | SlotKey | "you" | "style" | "done";
+const order: Step[] = ["welcome", "mode", "model", "search", "browser", "apps", "you", "style", "done"];
+
+/** Where Indians most often need help. Picked ones go to memory so Reco knows them up front. */
+const SHOPS = [
+  { id: "amazon", name: "Amazon" },
+  { id: "flipkart", name: "Flipkart" },
+  { id: "myntra", name: "Myntra" },
+  { id: "meesho", name: "Meesho" },
+  { id: "ajio", name: "Ajio" },
+  { id: "nykaa", name: "Nykaa" },
+  { id: "swiggy", name: "Swiggy" },
+  { id: "zomato", name: "Zomato" },
+  { id: "blinkit", name: "Blinkit" },
+  { id: "zepto", name: "Zepto" },
+  { id: "croma", name: "Croma" },
+  { id: "tatacliq", name: "Tata CLiQ" },
+  { id: "airtel", name: "Airtel" },
+  { id: "jio", name: "Jio" },
+];
+
+const TONES: SegmentOption<Prefs["tone"]>[] = [
+  { value: "polite", label: "Polite" },
+  { value: "firm", label: "Firm" },
+  { value: "very_firm", label: "Very firm" },
+];
+const LANGS: SegmentOption<string>[] = [
+  { value: "English", label: "English" },
+  { value: "Hindi", label: "Hindi" },
+  { value: "English and Hindi", label: "Both" },
+];
 
 interface Choice {
   id: string; //       logo / keychain id
@@ -29,12 +60,15 @@ interface Choice {
   site?: string;
 }
 
+/** The user's own OpenCode install: offered first when it's found. */
+const LOCAL: Choice = { id: "opencode-local", name: "OpenCode", limit: "Installed on this Mac · free, no key", needsKey: false };
+
 /** Best free option per slot, with honest limits. The first in each list is recommended. */
 const slots: { key: SlotKey; title: string; sub: string; options: Choice[]; optional?: boolean }[] = [
   {
     key: "model",
     title: "Pick an AI model",
-    sub: "This is Reco's brain. Your key is tested, then kept in your Keychain.",
+    sub: "This is Reco's brain. Your key is tested, then stored encrypted on this Mac.",
     options: [
       { id: "gemini", name: "Gemini", limit: "Free key from Google AI Studio", needsKey: true, site: "aistudio.google.com" },
       { id: "anthropic", name: "Claude", limit: "Best at careful, long tasks · paid key", needsKey: true, site: "console.anthropic.com" },
@@ -76,10 +110,18 @@ export function OnboardingRoute() {
   const [keyFor, setKeyFor] = useState<Choice | null>(null);
   const [modelFor, setModelFor] = useState<string | null>(null);
   const [name, setName] = useState("");
-  const [city, setCity] = useState("");
+  const [email, setEmail] = useState("");
+  const [place, setPlace] = useState({ state: "", city: "" });
+  const [prefs, setPrefs] = useState<Prefs>({ tone: "firm", language: "English", shops: [], publicPosts: true });
 
+  const [openCode, setOpenCode] = useState(false);
   useEffect(() => {
     void native.serviceKeyStatus(["tinyfish", "firecrawl", "composio"]).then(setKeys);
+    void native.detectOpenCode().then((p) => {
+      if (!p) return;
+      setOpenCode(true);
+      setPicked((x) => ({ ...x, model: LOCAL.id }));
+    });
   }, []);
 
   const i = order.indexOf(step);
@@ -88,8 +130,13 @@ export function OnboardingRoute() {
   const finish = async () => {
     try {
       if (!api) throw new Error("Reco is still starting. Try again in a moment.");
-      await api.patchSettings({ onboarded: true, profile: { name: name.trim(), city: city.trim(), email: state?.settings.profile.email ?? "" } });
+      const r = await api.onboard({
+        profile: { name: name.trim(), email: email.trim(), city: place.city.trim(), state: place.state },
+        prefs,
+        mode,
+      });
       await refresh();
+      if (r.memory.length) toast("Reco saved what it learned about you", { description: "You can edit it any time in Memory." });
     } catch (e) {
       // Don't pretend setup finished if Reco couldn't save it.
       toast.error("Couldn't finish setup", { description: errorText(e) });
@@ -99,9 +146,32 @@ export function OnboardingRoute() {
   };
 
   const models = state?.runner.models.map((m) => m.provider) ?? [];
+  const allSlots = slots.map((sl) => (sl.key === "model" && openCode ? { ...sl, options: [LOCAL, ...sl.options] } : sl));
   const ready = (c: Choice) =>
-    c.id === "chrome" ? state?.runner.browser === "local" : slots[0].options.some((o) => o.id === c.id) ? models.includes(c.id) : !c.needsKey || !!keys[c.id];
-  const choiceFor = (slot: (typeof slots)[number]) => slot.options.find((o) => o.id === picked[slot.key]) ?? slot.options[0];
+    c.id === "chrome"
+      ? state?.runner.browser === "local"
+      : allSlots[0].options.some((o) => o.id === c.id)
+        ? models.includes(c.id)
+        : !c.needsKey || !!keys[c.id];
+
+  // OpenCode is installed: connect it right away, free and with no key.
+  const [autoTried, setAutoTried] = useState(false);
+  useEffect(() => {
+    if (step !== "model" || !openCode || autoTried || !state || models.length) return;
+    setAutoTried(true);
+    void (async () => {
+      try {
+        const list = await native.listModels(LOCAL.id);
+        if (!list[0]) return;
+        await native.saveProvider({ provider: LOCAL.id, label: "OpenCode on this Mac", model: list[0].id });
+        await reload();
+        toast("Connected OpenCode on this Mac", { description: "Free models, no key needed." });
+      } catch {
+        // Leave the choice to the user.
+      }
+    })();
+  }, [step, openCode, autoTried, state, models.length, reload]);
+  const choiceFor = (slot: (typeof allSlots)[number]) => slot.options.find((o) => o.id === picked[slot.key]) ?? slot.options[0];
 
 
   return (
@@ -155,7 +225,7 @@ export function OnboardingRoute() {
           </>
         )}
 
-        {slots.map(
+        {allSlots.map(
           (slot) =>
             step === slot.key && (
               <div key={slot.key}>
@@ -198,8 +268,8 @@ export function OnboardingRoute() {
                                 else setKeyFor(c);
                               }}
                             >
-                              <Icon icon={Key01Icon} className="size-3.5" />
-                              Add key
+                              {c.needsKey && <Icon icon={Key01Icon} className="size-3.5" />}
+                              {c.needsKey ? "Add key" : "Use"}
                             </Button>
                           )}
                         </div>
@@ -232,35 +302,82 @@ export function OnboardingRoute() {
 
         {step === "you" && (
           <>
-            <Heading title="A little about you" sub="Used when Reco writes to brands. Your phone and address can be added later, encrypted." />
+            <Heading title="A little about you" sub="Reco uses this when it writes to brands and picks the right consumer commission." />
             <div className="grid gap-4 sm:grid-cols-2">
               <div className="grid gap-1.5">
                 <Label htmlFor="ob-name" className="text-[13px]">Your name</Label>
-                <Input id="ob-name" value={name} onChange={(e) => setName(e.target.value)} placeholder="Full name" autoFocus className="h-10" />
+                <Input id="ob-name" value={name} onChange={(e) => setName(e.target.value)} placeholder="Full name" autoFocus className="h-10" autoComplete="name" />
               </div>
               <div className="grid gap-1.5">
-                <Label htmlFor="ob-city" className="text-[13px]">City</Label>
-                <Input id="ob-city" value={city} onChange={(e) => setCity(e.target.value)} placeholder="e.g. Pune" className="h-10" />
+                <Label htmlFor="ob-email" className="text-[13px]">Email</Label>
+                <Input id="ob-email" type="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="Where brands reply" className="h-10" autoComplete="email" />
               </div>
-            </div>
-            <div className="mt-8 mb-2 px-1 text-[13px] font-medium">How much should Reco do on its own?</div>
-            <div className="grid gap-2 sm:grid-cols-3">
-              {(Object.keys(modeMeta) as AutonomyMode[]).map((m) => (
-                <button
-                  key={m}
-                  type="button"
-                  onClick={() => setMode(m)}
-                  className={cn(
-                    "rounded-2xl bg-card p-3.5 text-left transition-colors",
-                    mode === m ? "ring-2 ring-primary" : "ring-1 ring-border/60 hover:bg-accent/40",
-                  )}
-                >
-                  <div className="text-[13px] font-medium">{modeMeta[m].label}</div>
-                  <div className="mt-1 text-[12px] leading-snug text-muted-foreground">{modeMeta[m].description}</div>
-                </button>
-              ))}
+              <PlacePicker state={place.state} city={place.city} onChange={setPlace} />
             </div>
             <Footer onBack={back} onNext={next} nextDisabled={!name.trim()} />
+          </>
+        )}
+
+        {step === "style" && (
+          <>
+            <Heading title="How should Reco work for you?" />
+            <div className="grid gap-7">
+              <Question label="Tone with brands">
+                <Segmented ariaLabel="Tone with brands" value={prefs.tone} options={TONES} onChange={(tone) => setPrefs((p) => ({ ...p, tone }))} />
+              </Question>
+              <Question label="Language for messages">
+                <Segmented ariaLabel="Language for messages" value={prefs.language} options={LANGS} onChange={(language) => setPrefs((p) => ({ ...p, language }))} />
+              </Question>
+              <Question label="Where do you shop most?">
+                <div className="flex flex-wrap gap-2">
+                  {SHOPS.map((b) => {
+                    const on = prefs.shops.includes(b.name);
+                    return (
+                      <button
+                        key={b.id}
+                        type="button"
+                        aria-pressed={on}
+                        onClick={() => setPrefs((p) => ({ ...p, shops: on ? p.shops.filter((x) => x !== b.name) : [...p.shops, b.name] }))}
+                        className={cn(
+                          "inline-flex h-9 items-center gap-2 rounded-full pr-3.5 pl-1.5 text-[13px] transition-colors",
+                          on ? "bg-primary/10 text-foreground ring-2 ring-primary" : "bg-card ring-1 ring-border/60 hover:bg-accent/40",
+                        )}
+                      >
+                        <BrandLogo id={b.id} name={b.name} className="size-6 rounded-full" />
+                        {b.name}
+                      </button>
+                    );
+                  })}
+                </div>
+              </Question>
+              <Question label="If a brand stops replying, can Reco post about it on X or LinkedIn?">
+                <Segmented
+                  ariaLabel="Public posts"
+                  value={prefs.publicPosts ? "yes" : "no"}
+                  options={[
+                    { value: "yes", label: "Yes, when needed" },
+                    { value: "no", label: "Never" },
+                  ]}
+                  onChange={(v) => setPrefs((p) => ({ ...p, publicPosts: v === "yes" }))}
+                />
+              </Question>
+              <Question label="How much should Reco do on its own?">
+                <div className="grid gap-2 sm:grid-cols-3">
+                  {(Object.keys(modeMeta) as AutonomyMode[]).map((m) => (
+                    <button
+                      key={m}
+                      type="button"
+                      onClick={() => setMode(m)}
+                      className={cn("rounded-2xl bg-card p-3.5 text-left transition-colors", mode === m ? "ring-2 ring-primary" : "ring-1 ring-border/60 hover:bg-accent/40")}
+                    >
+                      <div className="text-[13px] font-medium">{modeMeta[m].label}</div>
+                      <div className="mt-1 text-[12px] leading-snug text-muted-foreground">{modeMeta[m].description}</div>
+                    </button>
+                  ))}
+                </div>
+              </Question>
+            </div>
+            <Footer onBack={back} onNext={next} />
           </>
         )}
 
@@ -301,6 +418,15 @@ export function OnboardingRoute() {
           await reload();
         }}
       />
+    </div>
+  );
+}
+
+function Question({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <div className="grid gap-2.5">
+      <div className="px-0.5 text-[13px] font-medium">{label}</div>
+      {children}
     </div>
   );
 }
