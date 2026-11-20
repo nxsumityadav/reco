@@ -1,29 +1,32 @@
-import { ArrowLeft01Icon, Loading03Icon, ViewIcon, ViewOffSlashIcon } from "@hugeicons/core-free-icons";
-import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { ArrowLeft01Icon, Loading03Icon, Mail01Icon, ViewIcon, ViewOffSlashIcon } from "@hugeicons/core-free-icons";
+import { useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { Icon } from "@/components/icon";
 import { Logo } from "@/components/reco";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { authError, supabase, useAuth } from "@/lib/auth";
-import { cn } from "@/lib/utils";
+import { authError, REDIRECT, supabase, useAuth } from "@/lib/auth";
 
 type View =
   | { kind: "signin" }
   | { kind: "signup" }
   | { kind: "forgot" }
-  | { kind: "verify"; purpose: "signup" | "recovery"; email: string }
+  | { kind: "check"; purpose: "signup" | "recovery"; email: string }
   | { kind: "newPassword" };
 
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 
 /**
- * Sign in, create an account, verify the email, reset a forgotten password. Shown before
- * onboarding. Every email step uses a code typed here, so it works inside the Mac app.
+ * Sign in, create an account, reset a forgotten password. Shown before onboarding. Verifying an
+ * email and resetting a password happen through Supabase's email link, which opens Reco again.
  */
 export function AuthScreen() {
-  const { setRecovering } = useAuth();
+  const { setRecovering, recovering, linkError } = useAuth();
   const [view, setView] = useState<View>({ kind: "signin" });
+  // The reset link signed in and asked for a new password.
+  useEffect(() => {
+    if (recovering) setView({ kind: "newPassword" });
+  }, [recovering]);
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [busy, setBusy] = useState(false);
@@ -63,25 +66,25 @@ export function AuthScreen() {
       if (view.kind === "signin") {
         const { error } = await sb.auth.signInWithPassword({ email: needEmail(), password });
         if (error && /email not confirmed/i.test(error.message)) {
-          await sb.auth.resend({ type: "signup", email: needEmail() });
-          return go({ kind: "verify", purpose: "signup", email: needEmail() });
+          await sb.auth.resend({ type: "signup", email: needEmail(), options: { emailRedirectTo: REDIRECT } });
+          return go({ kind: "check", purpose: "signup", email: needEmail() });
         }
         if (error) throw error;
       } else if (view.kind === "signup") {
         if (password.length < 8) throw new Error("Use a longer password: at least 8 characters.");
-        const { data, error } = await sb.auth.signUp({ email: needEmail(), password });
+        const { data, error } = await sb.auth.signUp({ email: needEmail(), password, options: { emailRedirectTo: REDIRECT } });
         if (error) throw error;
-        // Confirm email is on: a code is on its way. (If it were off, there'd be a session already.)
-        if (!data.session) go({ kind: "verify", purpose: "signup", email: needEmail() });
+        // Confirm email is on: a link is on its way. (If it were off, there'd be a session already.)
+        if (!data.session) go({ kind: "check", purpose: "signup", email: needEmail() });
       } else if (view.kind === "forgot") {
-        const { error } = await sb.auth.resetPasswordForEmail(needEmail());
+        const { error } = await sb.auth.resetPasswordForEmail(needEmail(), { redirectTo: REDIRECT });
         if (error) throw error;
-        go({ kind: "verify", purpose: "recovery", email: needEmail() });
+        go({ kind: "check", purpose: "recovery", email: needEmail() });
       } else if (view.kind === "newPassword") {
         if (password.length < 8) throw new Error("Use a longer password: at least 8 characters.");
         const { error } = await sb.auth.updateUser({ password });
         if (error) throw error;
-        // Signed in already (the recovery code did that): the app takes over from here.
+        // Signed in already (the reset link did that): the app takes over from here.
         setRecovering(false);
       }
     });
@@ -92,14 +95,8 @@ export function AuthScreen() {
   return (
     <div data-tauri-drag-region className="relative flex h-svh flex-col items-center overflow-y-auto bg-background px-6">
       <div key={view.kind} className="arrive flex w-full max-w-[340px] flex-1 flex-col justify-center py-12">
-        {view.kind === "verify" ? (
-          <VerifyCode
-            purpose={view.purpose}
-            email={view.email}
-            onBack={() => go({ kind: view.purpose === "signup" ? "signup" : "forgot" })}
-            onRecovering={() => setRecovering(true)}
-            onRecovered={() => go({ kind: "newPassword" })}
-          />
+        {view.kind === "check" ? (
+          <CheckEmail purpose={view.purpose} email={view.email} onBack={() => go({ kind: "signin" })} />
         ) : (
           <form onSubmit={submit} noValidate>
             <Header
@@ -116,7 +113,7 @@ export function AuthScreen() {
                 view.kind === "signin"
                   ? ""
                   : view.kind === "signup"
-                    ? "Free to start. We'll send a code to verify your email."
+                    ? "Free to start. We'll email you a link to verify it."
                     : view.kind === "forgot"
                         ? ""
                         : "At least 8 characters."
@@ -155,7 +152,7 @@ export function AuthScreen() {
               )}
             </div>
 
-            {error && <p className="mt-3 rounded-lg bg-destructive/10 px-3 py-2 text-[12.5px] leading-relaxed text-destructive">{error}</p>}
+            {(error || (view.kind === "signin" && linkError)) && <p className="mt-3 rounded-lg bg-destructive/10 px-3 py-2 text-[12.5px] leading-relaxed text-destructive">{error || linkError}</p>}
             {note && <p className="mt-3 text-[12.5px] text-muted-foreground">{note}</p>}
 
             <Button type="submit" size="lg" className="mt-4 h-9 w-full rounded-lg text-[14px]" disabled={busy}>
@@ -166,7 +163,7 @@ export function AuthScreen() {
                   ? "Create account"
                   : view.kind === "newPassword"
                     ? "Save password"
-                    : "Send reset code"}
+                    : "Send reset link"}
             </Button>
 
             {view.kind === "signin" && (
@@ -253,77 +250,27 @@ function BackLink({ onClick, label = "Back to sign in" }: { onClick: () => void;
   );
 }
 
-/** Six boxes for the emailed code. Paste fills them all; the last digit submits. */
-function VerifyCode({
-  purpose,
-  email,
-  onBack,
-  onRecovering,
-  onRecovered,
-}: {
-  purpose: "signup" | "recovery";
-  email: string;
-  onBack: () => void;
-  onRecovering: () => void;
-  onRecovered: () => void;
-}) {
-  const LEN = 6;
-  const [digits, setDigits] = useState<string[]>(Array(LEN).fill(""));
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
+/** After sign-up or "forgot password": the email link does the rest and opens Reco again. */
+function CheckEmail({ purpose, email, onBack }: { purpose: "signup" | "recovery"; email: string; onBack: () => void }) {
   const [wait, setWait] = useState(30);
-  const boxes = useRef<(HTMLInputElement | null)[]>([]);
-
+  const [error, setError] = useState("");
+  const [sent, setSent] = useState(false);
   useEffect(() => {
     if (wait <= 0) return;
     const t = setTimeout(() => setWait((w) => w - 1), 1000);
     return () => clearTimeout(t);
   }, [wait]);
 
-  const verify = async (code: string) => {
-    if (busy || !supabase) return;
-    setBusy(true);
-    setError("");
-    try {
-      // A recovery code signs in too: hold the app back until the new password is saved.
-      if (purpose === "recovery") onRecovering();
-      const { error } = await supabase.auth.verifyOtp({ email, token: code, type: purpose === "recovery" ? "recovery" : "email" });
-      if (error) throw error;
-      if (purpose === "recovery") onRecovered();
-    } catch (e) {
-      if (purpose === "recovery") await supabase.auth.signOut().catch(() => {});
-      setError(authError(e));
-      setDigits(Array(LEN).fill(""));
-      boxes.current[0]?.focus();
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const set = (i: number, raw: string) => {
-    const only = raw.replace(/\D/g, "");
-    if (only.length > 1) {
-      // Pasted the whole code.
-      const next = only.slice(0, LEN).split("");
-      const full = [...next, ...Array(LEN - next.length).fill("")];
-      setDigits(full);
-      boxes.current[Math.min(next.length, LEN - 1)]?.focus();
-      if (next.length === LEN) void verify(next.join(""));
-      return;
-    }
-    const next = [...digits];
-    next[i] = only;
-    setDigits(next);
-    if (only && i < LEN - 1) boxes.current[i + 1]?.focus();
-    if (next.every(Boolean)) void verify(next.join(""));
-  };
-
   const resend = async () => {
     if (!supabase || wait > 0) return;
     setError("");
     try {
-      const r = purpose === "signup" ? await supabase.auth.resend({ type: "signup", email }) : await supabase.auth.resetPasswordForEmail(email);
+      const r =
+        purpose === "signup"
+          ? await supabase.auth.resend({ type: "signup", email, options: { emailRedirectTo: REDIRECT } })
+          : await supabase.auth.resetPasswordForEmail(email, { redirectTo: REDIRECT });
       if (r.error) throw r.error;
+      setSent(true);
       setWait(30);
     } catch (e) {
       setError(authError(e));
@@ -331,48 +278,23 @@ function VerifyCode({
   };
 
   return (
-    <div>
-      <Header
-        title={purpose === "signup" ? "Verify your email" : "Check your email"}
-        sub={`We sent a ${LEN}-digit code to ${email}.`}
-      />
-      <div className="mt-6 flex justify-center gap-1.5" onPaste={(e) => (e.preventDefault(), set(0, e.clipboardData.getData("text")))}>
-        {digits.map((d, i) => (
-          <input
-            key={i}
-            ref={(el) => {
-              boxes.current[i] = el;
-            }}
-            value={d}
-            autoFocus={i === 0}
-            inputMode="numeric"
-            autoComplete={i === 0 ? "one-time-code" : "off"}
-            aria-label={`Digit ${i + 1}`}
-            disabled={busy}
-            onChange={(e) => set(i, e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === "Backspace" && !digits[i] && i > 0) boxes.current[i - 1]?.focus();
-            }}
-            className={cn(
-              "h-11 w-10 rounded-lg bg-card text-center text-[18px] font-medium tabular-nums ring-1 ring-border outline-none transition-shadow focus:ring-2 focus:ring-primary",
-              error && "ring-destructive/60",
-            )}
-          />
-        ))}
-      </div>
-      {busy && (
-        <p className="mt-4 flex items-center justify-center gap-2 text-[13px] text-muted-foreground">
-          <Icon icon={Loading03Icon} className="size-4 animate-spin" /> Checking
-        </p>
-      )}
-      {error && <p className="mt-3 rounded-lg bg-destructive/10 px-3 py-2 text-center text-[12.5px] text-destructive">{error}</p>}
-      <p className="mt-5 text-center text-[12.5px] text-muted-foreground">
-        Didn't get it? Check spam, or{" "}
+    <div className="flex flex-col items-center text-center">
+      <span className="pop inline-flex size-11 items-center justify-center rounded-2xl bg-secondary">
+        <Icon icon={Mail01Icon} className="size-5" />
+      </span>
+      <h1 className="mt-4 font-serif text-[22px] leading-tight font-medium tracking-[-0.01em]">Check your email</h1>
+      <p className="mt-1.5 text-[13px] leading-relaxed text-muted-foreground">
+        We sent a link to <span className="text-foreground">{email}</span>.{" "}
+        {purpose === "signup" ? "Open it to verify your email, and Reco signs you in." : "Open it to choose a new password."}
+      </p>
+      {error && <p className="mt-3 w-full rounded-lg bg-destructive/10 px-3 py-2 text-[12.5px] text-destructive">{error}</p>}
+      <p className="mt-5 text-[12.5px] text-muted-foreground">
+        {sent ? "Sent again. " : "Didn't get it? Check spam, or "}
         <button type="button" disabled={wait > 0} onClick={() => void resend()} className="font-medium text-primary hover:opacity-80 disabled:text-muted-foreground disabled:opacity-100">
-          {wait > 0 ? `send again in ${wait}s` : "send a new code"}
+          {wait > 0 ? `send again in ${wait}s` : "send it again"}
         </button>
       </p>
-      <BackLink onClick={onBack} label="Back" />
+      <BackLink onClick={onBack} />
     </div>
   );
 }

@@ -85,6 +85,13 @@
       "endpoints": [
         "https://github.com/nxsumityadav/reco/releases/latest/download/latest.json"
       ]
+    },
+    "deep-link": {
+      "desktop": {
+        "schemes": [
+          "reco"
+        ]
+      }
     }
   }
 }

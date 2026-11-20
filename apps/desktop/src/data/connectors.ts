@@ -51,6 +51,7 @@ export const appConnectors: AppConnector[] = [
     category: "Social",
     description: "Post publicly and tag the brand. Brands often reply fastest here.",
     scopes: ["Post", "Read replies"],
+    status: "soon",
   },
   {
     id: "linkedin",

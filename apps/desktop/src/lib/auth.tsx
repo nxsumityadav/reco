@@ -1,7 +1,7 @@
 /**
- * Reco accounts, on Supabase Auth: email and password. The email is verified once with a code,
- * and a forgotten password is reset with a code too. Codes instead of links, so nothing has to
- * bounce back into the app from a browser. Temporary email addresses are refused by Supabase itself (see supabase/migrations).
+ * Reco accounts, on Supabase Auth: email and password. Verifying the email and resetting a
+ * password both use Supabase's email link. The link opens Reco itself (reco://auth), which reads
+ * the session from it: a verified sign-up is signed straight in, a reset goes to "new password". Temporary email addresses are refused by Supabase itself (see supabase/migrations).
  *
  * The session lives in this app's own storage. Its access token is handed to the local runner,
  * which uses it to call Reco Cloud; Reco's own AI key never leaves Supabase.
@@ -15,6 +15,8 @@ const url = import.meta.env.VITE_SUPABASE_URL as string | undefined;
 const key = import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY as string | undefined;
 
 export const supabase = url && key ? createClient(url, key, { auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: false } }) : null;
+/** Where Supabase's email links send people back to: this app. Add it under Auth → URL Configuration. */
+export const REDIRECT = "reco://auth";
 /** Where Reco Cloud answers, as an OpenAI-compatible base URL. */
 export const CLOUD_URL = url ? `${url.replace(/\/$/, "")}/functions/v1/reco-cloud/v1` : "";
 
@@ -27,14 +29,40 @@ interface AuthState {
   /** A password reset is mid-way: signed in by the code, new password not saved yet. */
   recovering: boolean;
   setRecovering: (on: boolean) => void;
+  /** A problem with the email link that opened the app ("expired"). */
+  linkError: string;
 }
 
-const Ctx = createContext<AuthState>({ ready: false, session: null, disabled: !supabase, recovering: false, setRecovering: () => {} });
+const Ctx = createContext<AuthState>({ ready: false, session: null, disabled: !supabase, recovering: false, setRecovering: () => {}, linkError: "" });
 
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [ready, setReady] = useState(!supabase);
   const [session, setSession] = useState<Session | null>(null);
   const [recovering, setRecovering] = useState(false);
+  const [linkError, setLinkError] = useState("");
+  // Email links (verify, reset password) open the app as reco://auth#access_token=…
+  useEffect(() => {
+    if (!supabase || !("__TAURI_INTERNALS__" in window)) return;
+    const take = async (urls: string[] | null) => {
+      const raw = urls?.find((u) => u.startsWith(REDIRECT));
+      if (!raw) return;
+      const q = new URLSearchParams(raw.split("#")[1] ?? raw.split("?")[1] ?? "");
+      const err = q.get("error_description");
+      if (err) return setLinkError(/expired|invalid/i.test(err) ? "That link has expired. Ask for a new one." : err.replace(/\+/g, " "));
+      const access_token = q.get("access_token");
+      const refresh_token = q.get("refresh_token");
+      if (!access_token || !refresh_token) return;
+      if (q.get("type") === "recovery") setRecovering(true);
+      const { error } = await supabase!.auth.setSession({ access_token, refresh_token });
+      if (error) setLinkError(authError(error));
+    };
+    let off: (() => void) | undefined;
+    void import("@tauri-apps/plugin-deep-link").then(async ({ getCurrent, onOpenUrl }) => {
+      await take(await getCurrent().catch(() => null));
+      off = await onOpenUrl((urls) => void take(urls));
+    });
+    return () => off?.();
+  }, []);
   useEffect(() => {
     if (!supabase) return;
     void supabase.auth.getSession().then(({ data }) => {
@@ -47,7 +75,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     });
     return () => data.subscription.unsubscribe();
   }, []);
-  const value = useMemo(() => ({ ready, session, disabled: !supabase, recovering, setRecovering }), [ready, session, recovering]);
+  const value = useMemo(() => ({ ready, session, disabled: !supabase, recovering, setRecovering, linkError }), [ready, session, recovering, linkError]);
   return (
     <Ctx.Provider value={value}>
       <CloudBridge token={session?.access_token ?? null} />

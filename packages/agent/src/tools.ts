@@ -478,6 +478,9 @@ export async function loadEach<T>(slugs: string[], get: (slugs: string[]) => Pro
  * Composio takes a local path in file fields such as Gmail's `attachment` and uploads it at send
  * time; any other path on the Mac is refused by Composio's allowlist.
  */
+/** Toolkits switched off for now (X needs Reco's own X developer app first). */
+export const COMPOSIO_SOON = new Set(["TWITTER"]);
+
 export async function composioTools(apiKey: string, userId: string, filesDir?: string): Promise<GuardedTool[]> {
   const { Composio } = await import("@composio/core");
   const { LangchainProvider } = await import("@composio/langchain");
@@ -486,7 +489,8 @@ export async function composioTools(apiKey: string, userId: string, filesDir?: s
     provider: new LangchainProvider(),
     ...(filesDir ? { dangerouslyAllowAutoUploadDownloadFiles: true, fileUploadDirs: [filesDir] } : {}),
   });
-  const loaded = await loadEach(Object.keys(COMPOSIO_ACTIONS), async (tools) => (await composio.tools.get(userId, { tools })) as unknown as StructuredToolInterface[]);
+  const slugs = Object.keys(COMPOSIO_ACTIONS).filter((k) => !COMPOSIO_SOON.has(k.split("_")[0]));
+  const loaded = await loadEach(slugs, async (tools) => (await composio.tools.get(userId, { tools })) as unknown as StructuredToolInterface[]);
 
   return loaded.map((t) => {
     const spec = COMPOSIO_ACTIONS[t.name] ?? { effect: "external" as const };
