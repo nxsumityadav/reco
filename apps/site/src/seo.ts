@@ -71,6 +71,19 @@ export const softwareApp = (origin: string): Json => ({
   ],
 });
 
+/** The launch film in the home hero, for video results and answer engines. */
+export const launchFilm = (origin: string): Json => ({
+  "@type": "VideoObject",
+  name: "Meet Reco: your personal agent for refunds, warranties and cancellations",
+  description: "A one-minute film, narrated in Hinglish, on how Reco chases a brand until your refund or claim is sorted.",
+  thumbnailUrl: `${origin}/film/reco-hero-poster.jpg`,
+  contentUrl: `${origin}/film/reco-hero-1080.mp4`,
+  uploadDate: "2026-11-20",
+  duration: "PT59S",
+  inLanguage: "hi-IN",
+  publisher: { "@id": `${origin}/#org` },
+});
+
 export const website = (origin: string): Json => ({
   "@type": "WebSite",
   "@id": `${origin}/#site`,

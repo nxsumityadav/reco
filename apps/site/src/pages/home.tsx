@@ -1,14 +1,11 @@
-import { lazy, Suspense } from "react";
 import { ArrowRight01Icon, GridViewIcon, Task01Icon } from "@hugeicons/core-free-icons";
 import { Icon } from "@/components/icon";
 import { Bento } from "@/components/bento";
+import { HeroFilm } from "@/components/hero-film";
 import { PrivacySection } from "@/components/privacy";
 import { ControlSection, HowItWorks, LawSection } from "@/components/sections";
-import { Announce, BrandMarquee, ClientOnly, Cta, Faqs, IndiaFlag, SectionHead, Sky } from "@/components/ui";
+import { Announce, BrandMarquee, Cta, Faqs, IndiaFlag, SectionHead, Sky } from "@/components/ui";
 import { UseCaseTabs } from "@/components/use-case-card";
-import "@/demo/demo.css";
-
-const RecoDemo = lazy(() => import("@/demo/reco-demo"));
 
 export { HOME_STEPS } from "@/components/sections";
 
@@ -70,17 +67,9 @@ function Hero() {
         </div>
       </div>
 
-      {/* The app, rising out of the sky and cut by the section's foot */}
-      <div className="relative mx-auto mt-12 max-w-[1040px] px-3 sm:mt-14 sm:px-6">
-        <div className="demo-slot">
-          <div className="demo-slot__box">
-          <ClientOnly>
-            <Suspense fallback={null}>
-              <RecoDemo />
-            </Suspense>
-          </ClientOnly>
-          </div>
-        </div>
+      {/* The launch film, framed and floating on the sky */}
+      <div className="relative mx-auto mt-12 max-w-[1040px] px-3 pb-10 sm:mt-14 sm:px-6 sm:pb-12">
+        <HeroFilm />
       </div>
     </section>
   );

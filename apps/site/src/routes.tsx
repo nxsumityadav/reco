@@ -7,7 +7,7 @@ import { AboutPage } from "@/pages/about";
 import { Privacy, Terms } from "@/pages/legal";
 import { NotFound } from "@/pages/not-found";
 import { CATEGORIES, USE_CASES } from "@/data/use-cases";
-import { KEYWORDS, SITE_NAME, breadcrumbs, faqPage, howTo, organization, softwareApp, website } from "@/seo";
+import { KEYWORDS, SITE_NAME, breadcrumbs, faqPage, howTo, launchFilm, organization, softwareApp, website } from "@/seo";
 
 type Json = Record<string, unknown>;
 
@@ -28,7 +28,7 @@ const home: Route = {
   description:
     "The brand has a support team. Now you do too. Reco gets Flipkart, Amazon, IndiGo and others to honour refunds, warranties, returns and cancellations, escalating until it's sorted. Private, made in India.",
   keywords: KEYWORDS.home,
-  jsonLd: (o) => [organization(o), website(o), softwareApp(o), faqPage(HOME_FAQS), howTo("How to get a refund or claim with Reco", HOME_STEPS)],
+  jsonLd: (o) => [organization(o), website(o), softwareApp(o), launchFilm(o), faqPage(HOME_FAQS), howTo("How to get a refund or claim with Reco", HOME_STEPS)],
   render: () => <Home />,
 };
 

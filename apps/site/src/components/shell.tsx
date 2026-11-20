@@ -68,6 +68,7 @@ const FOOTER: { title: string; links: [string, string][] }[] = [
     title: "Company",
     links: [
       ["About", "/about"],
+      ["Film credits", "/about#credits"],
       ["Contact", `mailto:${SUPPORT_EMAIL}`],
       ["Join the waitlist", "/#waitlist"],
     ],
