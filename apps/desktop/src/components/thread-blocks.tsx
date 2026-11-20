@@ -16,7 +16,7 @@ import {
   Tick02Icon,
   Refresh01Icon,
 } from "@hugeicons/core-free-icons";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { fileIcon } from "@/components/file-preview";
 import { SparkSpinner, shimmerText } from "@/components/spark-spinner";
@@ -88,67 +88,88 @@ export function ToolsBlock({ row }: { row: Extract<Row, { type: "tools" }> }) {
   );
 }
 
+/** Seconds since `since`, ticking every second while `live`. */
+function useElapsed(since: string, live: boolean) {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (!live) return;
+    const t = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(t);
+  }, [live]);
+  return Math.max(0, (now - Date.parse(since)) / 1000);
+}
+
 /**
- * Helpers Reco ran at the same time, each on its own question, like Claude's sub-agents: one row
- * per helper with a live spinner and how many lookups it made; open a row to read what it found.
+ * Helpers Reco ran at the same time, each on its own question, like Claude's sub-agents. Tucked
+ * into one line with a live timer; open it to see each helper, its time and what it found.
  */
 export function AgentsBlock({ row }: { row: Extract<Row, { type: "agents" }> }) {
-  const running = row.helpers.filter((h) => h.status === "running").length;
+  const running = row.helpers.some((h) => h.status === "running");
+  const [open, setOpen] = useState(false);
   const [openIx, setOpenIx] = useState<number | null>(null);
-  const longest = Math.max(0, ...row.helpers.map((h) => h.secs ?? 0));
+  const elapsed = useElapsed(row.at, running);
+  const total = running ? elapsed : Math.max(0, ...row.helpers.map((h) => h.secs ?? 0));
+  const n = row.helpers.length;
   return (
     <div className="pl-9">
-      <div className="rounded-card bg-card p-1.5 ring-1 ring-border/70">
-        <div className="flex items-center gap-2 px-2.5 pt-1.5 pb-2 text-[12.5px] text-muted-foreground">
-          <span className={cn(running && shimmerText)}>
-            {running ? `${row.helpers.length} agents researching` : `${row.helpers.length} agents researched`}
-          </span>
-          {!running && longest > 0 && <span className="tabular-nums text-muted-foreground/70">{fmtSecs(longest)}</span>}
-        </div>
-        <ol className="grid gap-0.5">
-          {row.helpers.map((h, i) => {
-            const open = openIx === i;
-            return (
-              <li key={i} className={cn("rounded-inner transition-colors", open && "bg-secondary/50")}>
-                <button
-                  type="button"
-                  disabled={!h.finding}
-                  onClick={() => setOpenIx(open ? null : i)}
-                  aria-expanded={open}
-                  className="flex w-full items-start gap-2.5 rounded-inner px-2.5 py-2 text-left transition-colors enabled:hover:bg-secondary/50"
-                >
-                  <span className="mt-0.5 inline-flex size-[18px] flex-none items-center justify-center">
-                    {h.status === "running" ? (
-                      <SparkSpinner />
-                    ) : h.status === "done" ? (
-                      <span className="inline-flex size-[18px] items-center justify-center rounded-full bg-success text-white animate-in zoom-in-50 duration-200">
-                        <Icon icon={Tick02Icon} className="size-3" strokeWidth={2.6} />
-                      </span>
-                    ) : (
-                      <span className="inline-flex size-[18px] items-center justify-center rounded-full bg-destructive/15 text-destructive">
-                        <Icon icon={Cancel01Icon} className="size-3" strokeWidth={2.4} />
-                      </span>
-                    )}
-                  </span>
-                  <span className="min-w-0 flex-1">
-                    <span className={cn("block text-[13.5px] leading-snug", h.status === "running" ? shimmerText : "text-foreground/90")}>{h.task}</span>
-                    <span className="mt-0.5 block text-[12px] text-muted-foreground tabular-nums">
-                      {h.tools ? `${h.tools} ${h.tools === 1 ? "lookup" : "lookups"}` : "Starting"}
-                      {h.secs !== undefined && ` · ${fmtSecs(h.secs)}`}
-                      {h.status === "failed" && " · couldn't finish"}
+      <button
+        type="button"
+        onClick={() => setOpen(!open)}
+        aria-expanded={open}
+        className="group flex items-center gap-1.5 text-[12.5px] text-muted-foreground/80 transition-colors hover:text-foreground"
+      >
+        <span className={cn(running && shimmerText)}>{running ? `${n} agents researching` : `${n} agents researched`}</span>
+        {total > 0 && <span className="text-muted-foreground/70 tabular-nums">{fmtSecs(Math.round(total))}</span>}
+        <Icon icon={ArrowRight01Icon} className={cn("size-3 transition-transform duration-200", open && "rotate-90")} />
+      </button>
+      <div className={cn("grid transition-[grid-template-rows,opacity] duration-200 ease-out", open ? "grid-rows-[1fr] opacity-100" : "grid-rows-[0fr] opacity-0")}>
+        <div className="overflow-hidden">
+          <ol className="mt-3 grid gap-0.5 rounded-card bg-card p-1.5 ring-1 ring-border/70">
+            {row.helpers.map((h, i) => {
+              const shown = openIx === i;
+              const secs = h.status === "running" ? elapsed : h.secs;
+              return (
+                <li key={i} className={cn("rounded-inner transition-colors", shown && "bg-secondary/50")}>
+                  <button
+                    type="button"
+                    disabled={!h.finding}
+                    onClick={() => setOpenIx(shown ? null : i)}
+                    aria-expanded={shown}
+                    className="flex w-full items-start gap-2.5 rounded-inner px-2.5 py-2 text-left transition-colors enabled:hover:bg-secondary/50"
+                  >
+                    <span className="mt-0.5 inline-flex size-[18px] flex-none items-center justify-center">
+                      {h.status === "running" ? (
+                        <SparkSpinner />
+                      ) : h.status === "done" ? (
+                        <span className="inline-flex size-[18px] items-center justify-center rounded-full bg-success text-white animate-in zoom-in-50 duration-200">
+                          <Icon icon={Tick02Icon} className="size-3" strokeWidth={2.6} />
+                        </span>
+                      ) : (
+                        <span className="inline-flex size-[18px] items-center justify-center rounded-full bg-destructive/15 text-destructive">
+                          <Icon icon={Cancel01Icon} className="size-3" strokeWidth={2.4} />
+                        </span>
+                      )}
                     </span>
-                  </span>
-                  {h.finding && <Icon icon={ArrowRight01Icon} className={cn("mt-1 size-3 flex-none text-muted-foreground transition-transform duration-200", open && "rotate-90")} />}
-                </button>
-                <div className={cn("grid transition-[grid-template-rows,opacity] duration-200 ease-out", open ? "grid-rows-[1fr] opacity-100" : "grid-rows-[0fr] opacity-0")}>
-                  <div className="overflow-hidden">
-                    <div className="selectable max-h-72 overflow-y-auto px-[38px] pb-3 text-[13px] leading-relaxed whitespace-pre-wrap text-muted-foreground">{h.finding}</div>
+                    <span className="min-w-0 flex-1">
+                      <span className={cn("block text-[13.5px] leading-snug", h.status === "running" ? shimmerText : "text-foreground/90")}>{h.task}</span>
+                      <span className="mt-0.5 block text-[12px] text-muted-foreground tabular-nums">
+                        {h.status === "running" ? "Running" : h.status === "done" ? "Ran" : "Stopped"}
+                        {secs !== undefined && ` ${fmtSecs(Math.round(secs * 10) / 10)}`}
+                        {h.tools > 0 && ` · ${h.tools} ${h.tools === 1 ? "lookup" : "lookups"}`}
+                      </span>
+                    </span>
+                    {h.finding && <Icon icon={ArrowRight01Icon} className={cn("mt-1 size-3 flex-none text-muted-foreground transition-transform duration-200", shown && "rotate-90")} />}
+                  </button>
+                  <div className={cn("grid transition-[grid-template-rows,opacity] duration-200 ease-out", shown ? "grid-rows-[1fr] opacity-100" : "grid-rows-[0fr] opacity-0")}>
+                    <div className="overflow-hidden">
+                      <div className="selectable max-h-72 overflow-y-auto px-[38px] pb-3 text-[13px] leading-relaxed whitespace-pre-wrap text-muted-foreground">{h.finding}</div>
+                    </div>
                   </div>
-                </div>
-              </li>
-            );
-          })}
-        </ol>
+                </li>
+              );
+            })}
+          </ol>
+        </div>
       </div>
     </div>
   );
