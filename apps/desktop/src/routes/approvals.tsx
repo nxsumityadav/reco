@@ -1,10 +1,12 @@
 import { ArrowRight01Icon, CheckmarkCircle02Icon } from "@hugeicons/core-free-icons";
 import { useState } from "react";
-import { Link } from "react-router";
+import { Link, useNavigate } from "react-router";
 import { ActionCard } from "@/components/action-card";
 import { Icon } from "@/components/icon";
 import { BrandLogo } from "@/components/reco";
 import { Segmented } from "@/components/segmented";
+import { ConnectCard } from "@/components/connect-card";
+import { PlanChip } from "@/components/plan-card";
 import { HandoffCard, QuestionCard } from "@/components/thread-blocks";
 import { useRunner, type Row } from "@/lib/runner";
 import { modeMeta, useStore } from "@/lib/store";
@@ -19,6 +21,7 @@ const match: Record<Filter, (r: Row) => boolean> = {
 };
 
 export function ApprovalsRoute() {
+  const navigate = useNavigate();
   const { state } = useRunner();
   const { mode } = useStore();
   const [filter, setFilter] = useState<Filter>("all");
@@ -87,6 +90,10 @@ export function ApprovalsRoute() {
                     <div className="-ml-9">
                       <QuestionCard caseId={caseId} row={row} />
                     </div>
+                  ) : row.type === "connect" ? (
+                    <ConnectCard caseId={caseId} row={row} />
+                  ) : row.type === "plan" ? (
+                    <PlanChip row={row} onOpen={() => navigate(`/cases/${caseId}`)} />
                   ) : row.type === "handoff" ? (
                     <div className="-ml-9">
                       <HandoffCard caseId={caseId} row={row} />

@@ -32,6 +32,9 @@ const script = [
     ],
   },
   { content: "Got it: a refund from Amazon. I'll draft the first message." },
+  // A third case: the user replies instead of answering.
+  { tool_calls: [{ id: "q3", type: "function", function: { name: "ask_user", arguments: JSON.stringify({ question: "Refund or replacement?", options: ["Refund", "Replacement"] }) } }] },
+  { content: "A replacement it is. I'll ask Croma for one." },
 ];
 
 function chatReply(i: number) {
@@ -232,4 +235,21 @@ test("questions asked together show at once and can be answered in any order", a
   const asked = JSON.stringify(seen[seen.length - 1]);
   assert.match(asked, /The user answered: Amazon/);
   assert.match(asked, /The user answered: Refund/);
+});
+
+test("replying instead of answering hides the questions and the agent reads the reply", async () => {
+  const created = await api("/cases", { method: "POST", body: JSON.stringify({ text: "My Croma fridge is leaking" }) });
+  const id = created.id as string;
+  await until(
+    () => api(`/cases/${id}`),
+    (v) => v.thread.some((r: { type: string; status: string }) => r.type === "question" && r.status === "pending") && !v.case.running,
+  );
+  await api(`/cases/${id}/messages`, { method: "POST", body: JSON.stringify({ text: "Just get me a new one" }) });
+  const done = await until(
+    () => api(`/cases/${id}`),
+    (v) => v.thread.some((r: { type: string }) => r.type === "agent") && !v.case.running,
+  );
+  const q = done.thread.find((r: { type: string }) => r.type === "question");
+  assert.equal(q.status, "skipped");
+  assert.match(JSON.stringify(seen[seen.length - 1]), /They wrote instead:\) Just get me a new one/);
 });

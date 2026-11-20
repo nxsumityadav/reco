@@ -1,7 +1,5 @@
 import {
   ArrowDown01Icon,
-  ArrowLeft01Icon,
-  ArrowRight01Icon,
   Copy01Icon,
   Delete02Icon,
   File01Icon,
@@ -11,17 +9,20 @@ import {
   SidebarRightIcon,
   Tick02Icon,
 } from "@hugeicons/core-free-icons";
-import { useEffect, useMemo, useRef, useState } from "react";
-import ReactMarkdown from "react-markdown";
+import { createContext, useContext, useEffect, useMemo, useRef, useState } from "react";
+import ReactMarkdown, { type Components } from "react-markdown";
 import { Navigate, useParams } from "react-router";
 import { toast } from "sonner";
 import { ActionCard } from "@/components/action-card";
 import { RenameInput, useCaseActions } from "@/components/case-actions";
 import { Composer } from "@/components/composer";
-import { FilePreview, FileRow, fileIcon, when } from "@/components/file-preview";
+import { FileRow, FileViewer, fileIcon, when } from "@/components/file-preview";
 import { Icon } from "@/components/icon";
 import { BrandLogo, KindTile, Logo, StatusLabel } from "@/components/reco";
 import { Segmented } from "@/components/segmented";
+import { ConnectCard } from "@/components/connect-card";
+import { PlanChip, PlanPanel } from "@/components/plan-card";
+import { StackCarousel } from "@/components/stack-carousel";
 import { ArtifactCard, BrowserCard, BrowserDocked, BrowserFull, HandoffCard, QuestionCard, ToolsBlock } from "@/components/thread-blocks";
 import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
@@ -43,6 +44,37 @@ export function CaseRoute() {
   const [railOpen, setRailOpen] = useState<boolean | null>(null);
   const [tab, setTab] = useState<RailTab>("details");
   const [preview, setPreview] = useState<string | null>(null);
+  // The file viewer's width: drag its left edge. Remembered between visits.
+  const [viewerW, setViewerW] = useState(() => {
+    try {
+      return Number(localStorage.getItem("reco.viewerWidth")) || 520;
+    } catch {
+      return 520;
+    }
+  });
+  const clampViewer = (w: number) => Math.round(Math.max(340, Math.min(w, window.innerWidth - 460)));
+  const startResize = (e: React.PointerEvent) => {
+    e.preventDefault();
+    const move = (ev: PointerEvent) => setViewerW(clampViewer(window.innerWidth - ev.clientX));
+    const up = () => {
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", up);
+      document.body.style.cursor = "";
+      document.body.style.userSelect = "";
+      setViewerW((w) => {
+        try {
+          localStorage.setItem("reco.viewerWidth", String(w));
+        } catch {
+          /* private mode */
+        }
+        return w;
+      });
+    };
+    document.body.style.cursor = "col-resize";
+    document.body.style.userSelect = "none";
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", up);
+  };
   const [browserFull, setBrowserFull] = useState(false);
   const actions = useCaseActions();
   const [dropping, setDropping] = useState(false);
@@ -50,7 +82,10 @@ export function CaseRoute() {
   // A browser that starts mid-run opens full size the first time.
   const browserRow = data?.thread.findLast((r): r is Extract<Row, { type: "browser" }> => r.type === "browser");
   const version = id ? caseVersion[id] ?? 0 : 0;
-  useEffect(() => setBrowserFull(false), [id]);
+  useEffect(() => {
+    setBrowserFull(false);
+    setPreview(null);
+  }, [id]);
 
   // When Reco starts a browser during this visit, show it full size; minimizing docks it.
   const seenBrowser = useRef<string | null | undefined>(undefined);
@@ -66,6 +101,31 @@ export function CaseRoute() {
   useEffect(() => {
     seenBrowser.current = undefined;
   }, [id]);
+
+  // A new plan waiting for your OK opens in the side panel by itself (once).
+  const seenPlan = useRef<string | null>(null);
+  const pendingPlan = data?.thread.findLast((r) => r.type === "plan" && r.status === "pending")?.id ?? null;
+  useEffect(() => {
+    if (pendingPlan && pendingPlan !== seenPlan.current) {
+      seenPlan.current = pendingPlan;
+      setPreview(`plan:${pendingPlan}`);
+    }
+  }, [pendingPlan]);
+
+  // Open a case at its latest message; follow new messages while you're near the bottom.
+  const scroller = useRef<HTMLDivElement>(null);
+  const landed = useRef<string | null>(null);
+  const rows = data?.thread.length ?? 0;
+  useEffect(() => {
+    const el = scroller.current;
+    if (!el || !rows || !id) return;
+    if (landed.current !== id) {
+      landed.current = id;
+      requestAnimationFrame(() => el.scrollTo({ top: el.scrollHeight }));
+      return;
+    }
+    if (el.scrollHeight - el.scrollTop - el.clientHeight < 240) el.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
+  }, [id, rows]);
 
   if (missing) return <Navigate to="/" replace />;
   if (!data || !id) return <div className="flex-1" />;
@@ -84,12 +144,12 @@ export function CaseRoute() {
     if (f) setPreview(f.id);
     else if (s.url) void openExternal(s.url);
   };
-  const pending = data.thread.filter((r) => (r.type === "approval" || r.type === "question" || r.type === "handoff") && r.status === "pending");
+  const pending = data.thread.filter((r) => (r.type === "approval" || r.type === "question" || r.type === "handoff" || r.type === "plan" || r.type === "connect") && r.status === "pending");
   const lastTools = data.thread.findLast((r) => r.type === "tools") as Extract<Row, { type: "tools" }> | undefined;
   const showWorking = c.running && !lastTools?.steps.some((s) => s.running);
 
   return (
-    <div className="flex min-h-0 flex-1">
+    <div className="relative flex min-h-0 flex-1">
       <section
         className="relative flex min-w-0 flex-1 flex-col"
         onDragEnter={(e) => e.dataTransfer.types.includes("Files") && setDropping(true)}
@@ -110,7 +170,7 @@ export function CaseRoute() {
             </div>
           </div>
         )}
-        <header className="flex h-12 flex-none items-center gap-2 pr-3 pl-4 group-data-[sidebar=closed]/main:pl-14">
+        <header className="flex h-12 flex-none items-center gap-2 pr-3 pl-4 group-data-[sidebar=closed]/main:pl-[var(--closed-pad)]">
           {actions.renaming === c.id ? (
             <div className="flex min-w-0 flex-1 items-center gap-2">
               <BrandLogo name={c.brand || c.title} />
@@ -133,31 +193,35 @@ export function CaseRoute() {
           </div>
         </header>
 
-        <div className="min-h-0 flex-1 overflow-y-auto">
+        <div ref={scroller} className="min-h-0 flex-1 overflow-y-auto">
           <div className="mx-auto flex max-w-[720px] flex-col gap-5 px-5 pt-6 pb-44 sm:px-6">
-            {groupQuestions(data.thread).map((item, i) =>
-              Array.isArray(item) ? (
+            {groupRows(data.thread).map((item, i) =>
+              "kind" in item ? (
                 <div
-                  key={item[0].id}
-                  className="arrive"
+                  key={item.rows[0].id}
+                  className="arrive sm:pl-9"
                   style={{ animationDelay: `${Math.min(i, 10) * 40}ms` }}
-                  data-pending={item.some((q) => q.status === "pending") || undefined}
+                  data-pending={item.rows.some((r) => r.status === "pending") || undefined}
                 >
-                  <QuestionCarousel caseId={c.id} rows={item} />
+                  {item.kind === "question" ? (
+                    <StackCarousel items={item.rows} isOpen={(r) => r.status === "pending"} render={(r) => <QuestionCard caseId={c.id} row={r} bare />} />
+                  ) : (
+                    <StackCarousel items={item.rows} isOpen={(r) => r.status === "pending"} render={(r) => <ActionCard caseId={c.id} row={r} bare />} />
+                  )}
                 </div>
               ) : (
-              <div key={item.id} className="arrive" style={{ animationDelay: `${Math.min(i, 10) * 40}ms` }}>
-                <ThreadItem
-                  caseId={c.id}
-                  row={item}
-                  prev={data.thread[data.thread.indexOf(item) - 1]}
-                  files={data.files}
-                  version={version}
-                  onPreview={setPreview}
-                  onSource={openSource}
-                  onBrowser={() => setBrowserFull(true)}
-                />
-              </div>
+                <div key={item.id} className="arrive" style={{ animationDelay: `${Math.min(i, 10) * 40}ms` }}>
+                  <ThreadItem
+                    caseId={c.id}
+                    row={item}
+                    prev={data.thread[data.thread.indexOf(item) - 1]}
+                    files={data.files}
+                    version={version}
+                    onPreview={setPreview}
+                    onSource={openSource}
+                    onBrowser={() => setBrowserFull(true)}
+                  />
+                </div>
               ),
             )}
             {showWorking && (
@@ -180,7 +244,7 @@ export function CaseRoute() {
                 className="glass mx-auto mb-2 flex w-fit items-center gap-2 rounded-full py-1.5 pr-2 pl-3 text-[13px] animate-in fade-in slide-in-from-bottom-1"
               >
                 <span className="size-1.5 rounded-full bg-primary" />
-                <span className="font-medium">{pending[0].type === "question" ? "Reco has a question" : pending[0].type === "handoff" ? "Your turn in the browser" : (pending[0] as Extract<Row, { type: "approval" }>).title}</span>
+                <span className="font-medium">{pending[0].type === "question" ? "Reco has a question" : pending[0].type === "handoff" ? "Your turn in the browser" : pending[0].type === "plan" ? "Reco has a plan for you" : pending[0].type === "connect" ? "Reco needs an app connected" : (pending[0] as Extract<Row, { type: "approval" }>).title}</span>
                 <span className="rounded-full bg-primary px-2 py-0.5 text-[12px] font-medium text-primary-foreground">Review</span>
               </button>
             )}
@@ -205,13 +269,43 @@ export function CaseRoute() {
         </div>
       </section>
 
-      <aside className={cn("flex flex-none flex-col overflow-hidden bg-sidebar transition-[width] duration-200 ease-out", open ? "w-[300px]" : "w-0")} aria-hidden={!open}>
-        <div className="flex min-h-0 w-[300px] flex-1 flex-col">
-          <Rail c={c} files={data.files} tab={tab} setTab={setTab} hasBrowser={!!browserRow} version={version} site={browserRow?.site ?? ""} onPreview={setPreview} onExpandBrowser={() => setBrowserFull(true)} />
+      {/* A file or draft opens beside the conversation and takes the rail's place while it's open. */}
+      {/* Narrow windows: the viewer slides over the conversation instead of squeezing it. */}
+      {preview && !wide && (
+        <div className="absolute inset-y-0 right-0 z-30 flex w-[min(560px,92%)] flex-col bg-sidebar shadow-[-12px_0_40px_-12px_rgb(0_0_0/0.25)] animate-in fade-in slide-in-from-right-6 duration-300">
+          <SidePanel key={preview} id={preview} caseId={c.id} thread={data.thread} onClose={() => setPreview(null)} />
         </div>
+      )}
+      <aside
+        className={cn(
+          "relative flex flex-none flex-col overflow-hidden bg-sidebar",
+          !(preview && wide) && "transition-[width] duration-300 ease-out",
+          preview && wide ? "" : open ? "w-[300px]" : "w-0",
+        )}
+        style={preview && wide ? { width: clampViewer(viewerW) } : undefined}
+        aria-hidden={!open && !(preview && wide)}
+      >
+        {preview && wide ? (
+          <div key={preview} className="flex min-h-0 w-full flex-1 flex-col animate-in fade-in slide-in-from-right-3 duration-300">
+            {/* Drag to resize */}
+            <div
+              role="separator"
+              aria-orientation="vertical"
+              aria-label="Resize document"
+              onPointerDown={startResize}
+              onDoubleClick={() => setViewerW(520)}
+              className="group absolute inset-y-0 left-0 z-10 w-2 cursor-col-resize"
+            >
+              <span className="absolute top-1/2 left-0.5 h-10 w-1 -translate-y-1/2 rounded-full bg-foreground/15 opacity-0 transition-opacity group-hover:opacity-100" />
+            </div>
+            <SidePanel id={preview} caseId={c.id} thread={data.thread} onClose={() => setPreview(null)} />
+          </div>
+        ) : (
+          <div className="flex min-h-0 w-[300px] flex-1 flex-col">
+            <Rail c={c} files={data.files} tab={tab} setTab={setTab} hasBrowser={!!browserRow} version={version} site={browserRow?.site ?? ""} onPreview={setPreview} onExpandBrowser={() => setBrowserFull(true)} />
+          </div>
+        )}
       </aside>
-
-      <FilePreview fileId={preview} onClose={() => setPreview(null)} />
       {browserRow && (
         <BrowserFull
           caseId={c.id}
@@ -331,8 +425,10 @@ function ThreadItem({
       return <ToolsBlock row={row} />;
     case "question":
       return (
-        <div data-pending={row.status === "pending" || undefined}>
-          <QuestionCard caseId={caseId} row={row} />
+        <div className="sm:pl-9" data-pending={row.status === "pending" || undefined}>
+          <div className="rounded-[22px] bg-secondary/70 p-4 sm:p-5">
+            <QuestionCard caseId={caseId} row={row} bare />
+          </div>
         </div>
       );
     case "approval":
@@ -345,6 +441,18 @@ function ThreadItem({
       return <ArtifactCard row={row} onOpen={() => onPreview(row.fileId)} />;
     case "browser":
       return <BrowserCard caseId={caseId} row={row} version={version} onOpen={onBrowser} />;
+    case "connect":
+      return (
+        <div className="sm:pl-9" data-pending={row.status === "pending" || undefined}>
+          <ConnectCard caseId={caseId} row={row} />
+        </div>
+      );
+    case "plan":
+      return (
+        <div className="pl-9" data-pending={row.status === "pending" || undefined}>
+          <PlanChip row={row} onOpen={() => onPreview(`plan:${row.id}`)} />
+        </div>
+      );
     case "handoff":
       return (
         <div data-pending={row.status === "pending" || undefined}>
@@ -358,89 +466,37 @@ function ThreadItem({
   }
 }
 
-type QuestionRow = Extract<Row, { type: "question" }>;
-
-/** Back-to-back questions become one carousel; everything else stays as it is. */
-function groupQuestions(thread: Row[]): (Row | QuestionRow[])[] {
-  const out: (Row | QuestionRow[])[] = [];
-  for (const row of thread) {
-    const last = out[out.length - 1];
-    if (row.type === "question" && Array.isArray(last)) last.push(row);
-    else if (row.type === "question" && last && !Array.isArray(last) && last.type === "question") out[out.length - 1] = [last, row];
-    else out.push(row);
+/** What the side panel shows: a plan ("plan:<row id>") or a file. */
+function SidePanel({ id, caseId, thread, onClose }: { id: string; caseId: string; thread: Row[]; onClose: () => void }) {
+  if (id.startsWith("plan:")) {
+    const row = thread.find((r) => r.id === id.slice(5));
+    if (row?.type === "plan") return <PlanPanel caseId={caseId} row={row} onClose={onClose} />;
+    return null;
   }
-  return out;
+  return <FileViewer fileId={id} onClose={onClose} />;
 }
 
-/** Several questions at once: one at a time, with arrows and dots, moving on as each is answered. */
-function QuestionCarousel({ caseId, rows }: { caseId: string; rows: QuestionRow[] }) {
-  const firstOpen = () => {
-    const i = rows.findIndex((r) => r.status === "pending");
-    return i < 0 ? rows.length - 1 : i;
-  };
-  const [idx, setIdx] = useState(firstOpen);
-  const [dir, setDir] = useState<1 | -1>(1);
-  const statuses = rows.map((r) => r.status).join(",");
-  // When one is answered, go to the next open question.
-  useEffect(() => {
-    const next = firstOpen();
-    setDir(next >= idx ? 1 : -1);
-    setIdx(next);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [statuses, rows.length]);
-  const go = (i: number) => {
-    if (i < 0 || i >= rows.length) return;
-    setDir(i > idx ? 1 : -1);
-    setIdx(i);
-  };
-  const row = rows[Math.min(idx, rows.length - 1)];
-  const answered = rows.filter((r) => r.status === "answered").length;
+type QuestionRow = Extract<Row, { type: "question" }>;
+type ApprovalRow = Extract<Row, { type: "approval" }>;
+type Stack = { kind: "question"; rows: QuestionRow[] } | { kind: "approval"; rows: ApprovalRow[] };
 
-  return (
-    <div
-      tabIndex={-1}
-      onKeyDown={(e) => {
-        if ((e.target as HTMLElement).tagName === "INPUT") return;
-        if (e.key === "ArrowRight") go(idx + 1);
-        if (e.key === "ArrowLeft") go(idx - 1);
-      }}
-      className="outline-none"
-    >
-      <div className="mb-3 flex items-center gap-3 pl-9">
-        <span className="text-[12px] font-medium text-muted-foreground tabular-nums">
-          Question {idx + 1} of {rows.length}
-          {answered > 0 && answered < rows.length && <span className="font-normal"> · {answered} answered</span>}
-        </span>
-        <div className="flex items-center gap-1.5" role="tablist" aria-label="Questions">
-          {rows.map((r, i) => (
-            <button
-              key={r.id}
-              type="button"
-              role="tab"
-              aria-selected={i === idx}
-              aria-label={`Question ${i + 1}`}
-              onClick={() => go(i)}
-              className={cn(
-                "h-1.5 rounded-full transition-all duration-300",
-                i === idx ? "w-4 bg-foreground/70" : r.status === "answered" ? "w-1.5 bg-primary/70" : "w-1.5 bg-foreground/20 hover:bg-foreground/40",
-              )}
-            />
-          ))}
-        </div>
-        <div className="ml-auto flex items-center gap-0.5">
-          <Button variant="ghost" size="icon-sm" className="text-muted-foreground" disabled={idx === 0} onClick={() => go(idx - 1)} aria-label="Previous question">
-            <Icon icon={ArrowLeft01Icon} />
-          </Button>
-          <Button variant="ghost" size="icon-sm" className="text-muted-foreground" disabled={idx === rows.length - 1} onClick={() => go(idx + 1)} aria-label="Next question">
-            <Icon icon={ArrowRight01Icon} />
-          </Button>
-        </div>
-      </div>
-      <div key={row.id} className={cn("animate-in fade-in duration-300", dir > 0 ? "slide-in-from-right-4" : "slide-in-from-left-4")}>
-        <QuestionCard caseId={caseId} row={row} />
-      </div>
-    </div>
-  );
+/**
+ * Questions or approvals that arrive back to back become one stack; everything else stays as it is.
+ * Questions the user skipped (by writing a message instead) are hidden.
+ */
+function groupRows(thread: Row[]): (Row | Stack)[] {
+  const out: (Row | Stack)[] = [];
+  for (const row of thread) {
+    if (row.type === "question" && (row.status === "skipped" || !row.question || row.question === "undefined")) continue;
+    const last = out[out.length - 1];
+    const stackable = row.type === "question" || row.type === "approval";
+    if (stackable && last && "kind" in last && last.kind === row.type) {
+      (last.rows as Row[]).push(row);
+    } else if (stackable && last && !("kind" in last) && last.type === row.type) {
+      out[out.length - 1] = { kind: row.type, rows: [last, row] } as Stack;
+    } else out.push(row);
+  }
+  return out;
 }
 
 /**
@@ -450,50 +506,64 @@ function QuestionCarousel({ caseId, rows }: { caseId: string; rows: QuestionRow[
 function CitedText({ text, sources, onOpen }: { text: string; sources: Source[]; onOpen: (s: Source) => void }) {
   const [active, setActive] = useState<number | null>(null);
   const md = useMemo(() => withCitationLinks(text), [text]);
+  const ctx = useMemo(() => ({ active, setActive, sources, onOpen }), [active, sources, onOpen]);
   return (
-    <div className="selectable font-serif text-[16px] leading-[1.65] [&>*:first-child]:mt-0 [&>*:last-child]:mb-0">
-      <ReactMarkdown
-        skipHtml
-        components={{
-          p: ({ children }) => <p className="my-3">{children}</p>,
-          h1: ({ children }) => <div className="mt-5 mb-2 text-[20px] font-semibold">{children}</div>,
-          h2: ({ children }) => <div className="mt-5 mb-2 text-[18px] font-semibold">{children}</div>,
-          h3: ({ children }) => <div className="mt-4 mb-1.5 text-[16px] font-semibold">{children}</div>,
-          ul: ({ children }) => <ul className="my-3 grid gap-1.5">{children}</ul>,
-          ol: ({ children }) => <ol className="my-3 grid list-decimal gap-1.5 pl-6 marker:font-sans marker:text-[14px] marker:text-muted-foreground">{children}</ol>,
-          li: ({ children, node }) =>
-            (node?.position && text.slice(node.position.start.offset ?? 0).match(/^\s*\d+[.)]/)) ? (
-              <li className="pl-1">{children}</li>
-            ) : (
-              <li className="relative pl-5 before:absolute before:top-[0.72em] before:left-1 before:size-1.5 before:rounded-full before:bg-muted-foreground/45">{children}</li>
-            ),
-          strong: ({ children }) => <strong className="font-semibold">{children}</strong>,
-          em: ({ children }) => <em className="italic">{children}</em>,
-          code: ({ children }) => <span className="rounded bg-secondary px-1 py-0.5 font-sans text-[0.88em]">{children}</span>,
-          blockquote: ({ children }) => <blockquote className="my-3 border-l-2 border-border pl-4 text-muted-foreground">{children}</blockquote>,
-          hr: () => <div className="my-4" />,
-          a: ({ href, children }) => {
-            const cite = href?.match(/^#cite-(\d+)$/);
-            if (cite) {
-              const n = Number(cite[1]);
-              const src = sources[n - 1];
-              return <Citation n={n} source={src} onHover={(on) => setActive(on ? n : null)} onOpen={() => src && onOpen(src)} />;
-            }
-            const claim = href?.match(/^#claim-(\d+)$/);
-            if (claim) {
-              const n = Number(claim[1]);
-              return <span className={cn("rounded-[4px] transition-[background-color] duration-200", active === n && "bg-primary/14")}>{children}</span>;
-            }
-            // Links in replies are shown, not followed: brands' links can be phishing.
-            return <span className="font-medium text-primary">{children}</span>;
-          },
-        }}
-      >
-        {md}
-      </ReactMarkdown>
-    </div>
+    <CiteCtx.Provider value={ctx}>
+      <div className="selectable font-serif text-[16px] leading-[1.65] [&>*:first-child]:mt-0 [&>*:last-child]:mb-0">
+        <ReactMarkdown skipHtml components={MD}>
+          {md}
+        </ReactMarkdown>
+      </div>
+    </CiteCtx.Provider>
   );
 }
+
+/** What citations need, passed by context so the markdown components below never change identity. */
+const CiteCtx = createContext<{ active: number | null; setActive: (n: number | null) => void; sources: Source[]; onOpen: (s: Source) => void }>({
+  active: null,
+  setActive: () => {},
+  sources: [],
+  onOpen: () => {},
+});
+
+function CiteLink({ href, children }: { href?: string; children?: React.ReactNode }) {
+  const { active, setActive, sources, onOpen } = useContext(CiteCtx);
+  const cite = href?.match(/^#cite-(\d+)$/);
+  if (cite) {
+    const n = Number(cite[1]);
+    const src = sources[n - 1];
+    return <Citation n={n} source={src} onHover={(on) => setActive(on ? n : null)} onOpen={() => src && onOpen(src)} />;
+  }
+  const claim = href?.match(/^#claim-(\d+)$/);
+  if (claim) {
+    const n = Number(claim[1]);
+    return <span className={cn("rounded-[4px] transition-[background-color] duration-200", active === n && "bg-primary/14")}>{children}</span>;
+  }
+  // Links in replies are shown, not followed: brands' links can be phishing.
+  return <span className="font-medium text-primary">{children}</span>;
+}
+
+// Defined once. Rebuilding these on every render remounted each citation, which closed and
+// reopened its hover card in a loop.
+const MD: Components = {
+  p: ({ children }) => <p className="my-3">{children}</p>,
+  h1: ({ children }) => <div className="mt-5 mb-2 text-[20px] font-semibold">{children}</div>,
+  h2: ({ children }) => <div className="mt-5 mb-2 text-[18px] font-semibold">{children}</div>,
+  h3: ({ children }) => <div className="mt-4 mb-1.5 text-[16px] font-semibold">{children}</div>,
+  ul: ({ children }) => (
+    <ul className="my-3 grid gap-1.5 [&>li]:relative [&>li]:pl-5 [&>li]:before:absolute [&>li]:before:top-[0.72em] [&>li]:before:left-1 [&>li]:before:size-1.5 [&>li]:before:rounded-full [&>li]:before:bg-muted-foreground/45">
+      {children}
+    </ul>
+  ),
+  ol: ({ children }) => <ol className="my-3 grid list-decimal gap-1.5 pl-6 marker:font-sans marker:text-[14px] marker:text-muted-foreground [&>li]:pl-1">{children}</ol>,
+  li: ({ children }) => <li>{children}</li>,
+  strong: ({ children }) => <strong className="font-semibold">{children}</strong>,
+  em: ({ children }) => <em className="italic">{children}</em>,
+  code: ({ children }) => <span className="rounded bg-secondary px-1 py-0.5 font-sans text-[0.88em]">{children}</span>,
+  blockquote: ({ children }) => <blockquote className="my-3 border-l-2 border-border pl-4 text-muted-foreground">{children}</blockquote>,
+  hr: () => <div className="my-4" />,
+  a: ({ href, children }) => <CiteLink href={href}>{children}</CiteLink>,
+};
 
 /**
  * Turn "...the claim [1]" into markdown links the renderer can style: the claim (back to the

@@ -61,6 +61,39 @@ export function builtInTools(s: RunScope): GuardedTool[] {
       ),
     },
     {
+      effect: "memory",
+      tool: tool(
+        async ({ paths }) => {
+          if (!services.memory.remove) return "Deleting memory isn't available here.";
+          const done: string[] = [];
+          for (const p of paths) {
+            if (p === "MEMORY.md") continue;
+            await services.memory.remove(userId, p);
+            done.push(p);
+          }
+          return done.length ? `Deleted ${done.join(", ")}. Update MEMORY.md so it no longer links them.` : "Nothing deleted.";
+        },
+        {
+          name: "memory_delete",
+          description:
+            "Delete memory files when the user asks you to forget something. Use memory_view first to find the paths. To forget one fact, rewrite the file with memory_write instead.",
+          schema: z.object({ paths: z.array(z.string().regex(/^[a-z0-9][a-z0-9_\-/]*\.md$/)).min(1).max(50) }),
+        },
+      ),
+    },
+    {
+      effect: "draft",
+      tool: tool(async () => "(waiting for the user's OK on the plan)", {
+        name: "propose_plan",
+        description:
+          "Show the user your plan for this case and wait for their OK before contacting anyone. 3–6 short steps: who you'll contact, in what order, what you'll ask for. They can approve, edit the steps, or ask for changes. Propose again if the plan changes.",
+        schema: z.object({
+          title: z.string().max(80).describe("e.g. 'Get the TV panel repaired under warranty'"),
+          steps: z.array(z.string().max(160)).min(1).max(8),
+        }),
+      }),
+    },
+    {
       effect: "read",
       tool: tool(
         async ({ name }) => {
@@ -246,12 +279,24 @@ export function builtInTools(s: RunScope): GuardedTool[] {
       tool: tool(async () => "(answered by the user)", {
         name: "ask_user",
         description:
-          "Ask the user one short clarifying question with 2–4 options. Use before guessing anything that changes the plan. Set accept_files when you need a document from them (invoice, receipt, photo, PDF); they can upload it with their answer.",
+          "Ask the user one short question with 2–4 short options. The user sees only the question and the options, so the question must stand on its own. Set accept_files when you need a document (invoice, receipt, photo, PDF); they can upload it with their answer.",
         schema: z.object({
-          question: z.string().max(200),
-          why: z.string().max(200),
+          question: z.string().max(160).describe("Plain, specific, under 15 words. No preamble."),
+          why: z.string().max(200).optional().describe("For the record only; not shown to the user."),
           options: z.array(z.string().max(80)).max(4),
           accept_files: z.boolean().optional(),
+        }),
+      }),
+    },
+    {
+      effect: "draft",
+      tool: tool(async () => "(waiting for the user to connect the app)", {
+        name: "request_connector",
+        description:
+          "Ask the user to connect an app you need: gmail (read order emails, write to brands), twitter, linkedin, reddit, googledrive. Use it when an app tool fails because no account is connected, or before you start work that needs one. Reco pauses until they connect or decline.",
+        schema: z.object({
+          toolkit: z.enum(["gmail", "twitter", "linkedin", "reddit", "googledrive"]),
+          why: z.string().max(140).describe("One short line the user sees, e.g. 'To find your Flipkart order email and write to Thomson from your Gmail.'"),
         }),
       }),
     },

@@ -55,6 +55,8 @@ export interface Services {
   memory: {
     list(userId: string): Promise<MemoryFile[]>;
     write(userId: string, path: string, content: string, by: "agent" | "user"): Promise<void>;
+    /** Delete one memory file. MEMORY.md (the index) can't be deleted, only rewritten. */
+    remove?(userId: string, path: string): Promise<void>;
   };
   cases: {
     get(caseId: string): Promise<CaseRecord>;

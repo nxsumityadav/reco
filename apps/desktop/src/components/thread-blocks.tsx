@@ -14,10 +14,12 @@ import {
   McpServerIcon,
   PencilEdit02Icon,
   Tick02Icon,
+  Refresh01Icon,
 } from "@hugeicons/core-free-icons";
 import { useRef, useState } from "react";
 import { toast } from "sonner";
 import { fileIcon } from "@/components/file-preview";
+import { FileTypeIcon } from "@/components/file-type-icon";
 import { Icon, type IconData } from "@/components/icon";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
@@ -45,7 +47,8 @@ export function ToolsBlock({ row }: { row: Extract<Row, { type: "tools" }> }) {
   const running = row.steps.some((s) => s.running);
   const [open, setOpen] = useState(false);
   const total = row.steps.reduce((t, s) => t + (s.secs ?? 0), 0);
-  const show = open || running;
+  // Steps stay tucked away (even while running): just the current step, one line, until you open it.
+  const show = open;
   const current = row.steps.find((s) => s.running);
 
   return (
@@ -54,7 +57,7 @@ export function ToolsBlock({ row }: { row: Extract<Row, { type: "tools" }> }) {
         type="button"
         onClick={() => setOpen(!open)}
         aria-expanded={show}
-        className="group flex items-center gap-2 text-[13px] text-muted-foreground transition-colors hover:text-foreground"
+        className="group flex items-center gap-1.5 text-[12.5px] text-muted-foreground/80 transition-colors hover:text-foreground"
       >
         {running ? (
           <span className="bg-gradient-to-r from-muted-foreground via-foreground to-muted-foreground bg-[length:200%_100%] bg-clip-text text-transparent [animation:reco-shimmer_2s_linear_infinite]">
@@ -85,21 +88,27 @@ export function ToolsBlock({ row }: { row: Extract<Row, { type: "tools" }> }) {
 }
 
 /** Reco asks before it guesses. Just the question, its choices, and an upload when it needs a document. */
-export function QuestionCard({ caseId, row }: { caseId: string; row: Extract<Row, { type: "question" }> }) {
+export function QuestionCard({ caseId, row, bare }: { caseId: string; row: Extract<Row, { type: "question" }>; bare?: boolean }) {
   const { api } = useRunner();
   const [other, setOther] = useState("");
   const [files, setFiles] = useState<FileMeta[]>([]);
   const [busy, setBusy] = useState(false);
+  // Shown at once on click, before the runner confirms, so a tap never looks lost.
+  const [chosen, setChosen] = useState<string | null>(null);
   const input = useRef<HTMLInputElement>(null);
-  const answered = row.status === "answered";
+  const answered = row.status === "answered" || chosen !== null;
+  const answer = row.answer ?? chosen ?? undefined;
 
-  const send = async (answer: string) => {
-    if (!api || busy) return;
+  const send = async (text: string) => {
+    if (!api || busy || row.status !== "pending") return;
     setBusy(true);
+    setChosen(text);
     try {
-      await api.answer(caseId, row.id, answer, files.map((f) => f.id));
+      await api.answer(caseId, row.id, text, files.map((f) => f.id));
     } catch (e) {
+      setChosen(null);
       toast.error(errorText(e));
+    } finally {
       setBusy(false);
     }
   };
@@ -115,12 +124,11 @@ export function QuestionCard({ caseId, row }: { caseId: string; row: Extract<Row
   };
 
   return (
-    <div className="pl-9">
+    <div className={bare ? undefined : "pl-9"}>
       <div className="text-[15px] font-medium">{row.question}</div>
-      <div className="mt-0.5 text-[13px] text-muted-foreground">{row.why}</div>
-      <div className="mt-3 grid gap-0.5" role="radiogroup" aria-label={row.question}>
+      <div className="mt-2.5 grid gap-0.5" role="radiogroup" aria-label={row.question}>
         {row.options.map((o) => {
-          const picked = row.answer === o;
+          const picked = answer === o;
           return (
             <button
               key={o}
@@ -163,7 +171,7 @@ export function QuestionCard({ caseId, row }: { caseId: string; row: Extract<Row
             />
           </form>
         )}
-        {answered && row.answer && !row.options.includes(row.answer) && <div className="py-1.5 text-[14px] font-medium">{row.answer}</div>}
+        {answered && answer && !row.options.includes(answer) && <div className="py-1.5 text-[14px] font-medium">{answer}</div>}
       </div>
 
       {row.acceptFiles && !answered && (
@@ -186,7 +194,6 @@ export function QuestionCard({ caseId, row }: { caseId: string; row: Extract<Row
           )}
         </div>
       )}
-      {answered && <div className="arrive mt-2 text-[12px] text-muted-foreground">Saved to this case</div>}
     </div>
   );
 }
@@ -198,10 +205,10 @@ export function ArtifactCard({ row, onOpen }: { row: Extract<Row, { type: "artif
       <button
         type="button"
         onClick={onOpen}
-        className="lift group flex w-full max-w-[420px] items-center gap-3 rounded-2xl bg-card p-3 text-left ring-1 ring-border/70"
+        className="lift group flex w-full items-center gap-3 rounded-2xl bg-card p-3 text-left ring-1 ring-border/70"
       >
-        <span className="inline-flex size-10 flex-none items-center justify-center rounded-lg bg-secondary text-foreground">
-          <Icon icon={fileIcon.doc} className="size-[18px]" />
+        <span className="inline-flex size-10 flex-none items-center justify-center">
+          <FileTypeIcon kind="doc" className="h-9 w-[27px]" />
         </span>
         <span className="min-w-0 flex-1 leading-tight">
           <span className="block truncate text-[14px] font-medium">{row.name}</span>
@@ -260,6 +267,65 @@ export function BrowserCard({
   );
 }
 
+/**
+ * Under the browser picture: Refresh, and your details as chips. Click a field in Reco's Chrome,
+ * then a chip: Reco types that detail there from your private details. The AI never sees it.
+ */
+function BrowserTools({ caseId }: { caseId: string }) {
+  const { api, state } = useRunner();
+  const [busy, setBusy] = useState<string | null>(null);
+  const saved = new Set(state?.runner.vault ?? []);
+  const profile = state?.settings.profile;
+  const fields = [
+    { id: "name", label: "Name", has: !!profile?.name },
+    { id: "email", label: "Email", has: !!profile?.email || saved.has("email") },
+    { id: "phone", label: "Phone", has: saved.has("phone") },
+    { id: "address", label: "Address", has: saved.has("address") },
+    { id: "pin_code", label: "PIN", has: saved.has("pin_code") },
+  ] as const;
+  const act = async (id: string, fn: () => Promise<unknown>) => {
+    setBusy(id);
+    try {
+      await fn();
+    } catch (e) {
+      toast.error(errorText(e));
+    } finally {
+      setBusy(null);
+    }
+  };
+  if (!api) return null;
+  return (
+    <div className="flex flex-wrap items-center gap-1.5">
+      <span className="mr-0.5 text-[12px] text-muted-foreground">Fill in</span>
+      {fields.map((f) => (
+        <button
+          key={f.id}
+          type="button"
+          disabled={!!busy}
+          title={f.has ? `Type your ${f.label.toLowerCase()} into the field you clicked in Chrome` : `Add your ${f.label.toLowerCase()} in Settings → Profile`}
+          onClick={() => void act(f.id, () => api.browserFill(caseId, f.id))}
+          className={cn(
+            "inline-flex h-7 items-center gap-1 rounded-full px-2.5 text-[12px] transition-colors disabled:opacity-60",
+            f.has ? "bg-secondary text-foreground hover:bg-accent" : "bg-transparent text-muted-foreground ring-1 ring-border hover:text-foreground",
+          )}
+        >
+          {busy === f.id && <Icon icon={Loading03Icon} className="size-3 animate-spin" />}
+          {f.label}
+        </button>
+      ))}
+      <button
+        type="button"
+        disabled={!!busy}
+        onClick={() => void act("refresh", () => api.browserRefresh(caseId))}
+        className="ml-auto inline-flex h-7 items-center gap-1 rounded-full px-2.5 text-[12px] text-muted-foreground hover:bg-accent hover:text-foreground"
+      >
+        <Icon icon={busy === "refresh" ? Loading03Icon : Refresh01Icon} className={cn("size-3.5", busy === "refresh" && "animate-spin")} />
+        Refresh
+      </button>
+    </div>
+  );
+}
+
 export function BrowserFull({ caseId, open, version, site, onClose, onDock }: { caseId: string; open: boolean; version: number; site: string; onClose: () => void; onDock: () => void }) {
   const { api } = useRunner();
   return (
@@ -281,8 +347,9 @@ export function BrowserFull({ caseId, open, version, site, onClose, onDock }: { 
         <div className="min-h-0 flex-1 overflow-auto bg-background">
           {api && <img src={api.shotUrl(caseId, version)} alt="" className="mx-auto block max-w-full" />}
         </div>
-        <div className="flex-none px-4 py-2.5 text-center text-[12px] text-muted-foreground">
-          Reco is using a Chrome window on this Mac. Click into it any time to take control.
+        <div className="flex-none px-4 pt-2.5 pb-3">
+          <BrowserTools caseId={caseId} />
+          <p className="mt-2 text-[12px] text-muted-foreground">Reco uses one Chrome window on this Mac, a tab per case. Click into it any time to take control.</p>
         </div>
       </DialogContent>
     </Dialog>
@@ -302,7 +369,8 @@ export function BrowserDocked({ caseId, version, site, onExpand }: { caseId: str
       <div className="overflow-hidden rounded-xl bg-background ring-1 ring-border/60">
         {api && <img src={api.shotUrl(caseId, version)} alt="" className="block w-full" />}
       </div>
-      <p className="px-1 text-[12px] leading-relaxed text-muted-foreground">Take control in the Chrome window on your Mac. Reco waits while you're there.</p>
+      <BrowserTools caseId={caseId} />
+      <p className="px-1 text-[12px] leading-relaxed text-muted-foreground">Take control in the Chrome window on your Mac. Click a field there, then a detail above to fill it.</p>
     </div>
   );
 }

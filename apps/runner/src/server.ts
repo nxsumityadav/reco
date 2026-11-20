@@ -34,7 +34,7 @@ export function createServer(opts: { store: Store; runner: () => Runner; token: 
       cases: store.cases().map((x) => ({ ...x, running: opts.runner().isRunning(x.id) })),
       approvals: store
         .cases()
-        .flatMap((x) => store.thread(x.id).filter((r) => (r.type === "approval" || r.type === "question" || r.type === "handoff") && r.status === "pending").map((r) => ({ caseId: x.id, row: r }))),
+        .flatMap((x) => store.thread(x.id).filter((r) => (r.type === "approval" || r.type === "question" || r.type === "handoff" || r.type === "plan" || r.type === "connect") && r.status === "pending").map((r) => ({ caseId: x.id, row: r }))),
       settings: store.settings(),
       runner: opts.runner().status(),
     }),
@@ -96,6 +96,16 @@ export function createServer(opts: { store: Store; runner: () => Runner; token: 
     opts.runner().decide(c.req.param("id"), c.req.param("row"), approved, args);
     return c.json({ ok: true });
   });
+  app.post("/cases/:id/rows/:row/connected", async (c) => {
+    const { connected } = await c.req.json<{ connected: boolean }>();
+    opts.runner().connected(c.req.param("id"), c.req.param("row"), connected);
+    return c.json({ ok: true });
+  });
+  app.post("/cases/:id/rows/:row/plan", async (c) => {
+    const { approved, steps, note } = await c.req.json<{ approved: boolean; steps?: string[]; note?: string }>();
+    opts.runner().plan(c.req.param("id"), c.req.param("row"), approved, steps, note);
+    return c.json({ ok: true });
+  });
   app.post("/cases/:id/rows/:row/handback", (c) => {
     opts.runner().handBack(c.req.param("id"), c.req.param("row"));
     return c.json({ ok: true });
@@ -130,6 +140,18 @@ export function createServer(opts: { store: Store; runner: () => Runner; token: 
     return new Response(createReadStream(abs) as unknown as ReadableStream, {
       headers: { "content-type": type, "content-length": String(statSync(abs).size), "content-disposition": `inline; filename="${encodeURIComponent(f.name)}"` },
     });
+  });
+
+  // The Browser panel: refresh the picture, or type one of your details into the focused field.
+  app.post("/cases/:id/browser/refresh", async (c) => {
+    await opts.runner().refreshShot(c.req.param("id"));
+    return c.json({ ok: true });
+  });
+  app.post("/cases/:id/browser/fill", async (c) => {
+    const { field } = await c.req.json<{ field: "name" | "email" | "phone" | "address" | "pin_code" }>();
+    if (!["name", "email", "phone", "address", "pin_code"].includes(field)) throw new Error("Unknown detail");
+    await opts.runner().fillDetail(c.req.param("id"), field);
+    return c.json({ ok: true });
   });
 
   // Live browser screenshot

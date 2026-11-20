@@ -60,7 +60,8 @@ export type ThreadRow = { id: string; at: string } & (
       acceptFiles?: boolean;
       answer?: string;
       fileIds?: string[];
-      status: "pending" | "answered";
+      /** "skipped": the user wrote a message instead of answering. */
+      status: "pending" | "answered" | "skipped";
       /** Questions asked together share a batch and show as one carousel. */
       batch?: string;
       batchIndex?: number;
@@ -79,6 +80,8 @@ export type ThreadRow = { id: string; at: string } & (
   | { type: "artifact"; fileId: string; name: string; caption?: string }
   | { type: "browser"; site: string; status: "live" | "paused" | "done"; steps: { label: string; done: boolean }[] }
   | { type: "handoff"; reason: string; status: "pending" | "done" }
+  | { type: "plan"; title: string; steps: string[]; note?: string; status: "pending" | "approved" | "changes" }
+  | { type: "connect"; toolkit: string; reason: string; status: "pending" | "connected" | "skipped" }
   | { type: "notice"; tone: "info" | "error"; text: string }
 );
 
@@ -106,6 +109,8 @@ export interface Settings {
   /** Onboarding answers. */
   prefs: { tone: "polite" | "firm" | "very_firm"; language: string; shops: string[]; publicPosts: boolean };
   onboarded: boolean;
+  /** "cloud": Reco's own connector keys (needs a Reco account); "own": the user's keys. */
+  keysMode?: "cloud" | "own";
 }
 
 const DEFAULT_SETTINGS: Settings = {

@@ -70,7 +70,7 @@ export function MemoryRoute() {
   return (
     <div className="flex min-h-0 flex-1 flex-col md:flex-row">
       <div className="flex max-h-[40svh] flex-none flex-col bg-sidebar/60 md:max-h-none md:w-60">
-        <div className="flex h-12 flex-none items-center gap-0.5 pr-2 pl-4 group-data-[sidebar=closed]/main:pl-14">
+        <div className="flex h-12 flex-none items-center gap-0.5 pr-2 pl-4 group-data-[sidebar=closed]/main:pl-[var(--closed-pad)]">
           <span className="flex-1 text-[14px] font-medium">Memory</span>
           <Tooltip>
             <TooltipTrigger asChild>

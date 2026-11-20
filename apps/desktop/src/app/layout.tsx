@@ -12,18 +12,19 @@ import {
   SidebarLeftIcon,
   UnfoldMoreIcon,
   UserCircleIcon,
+  MoreHorizontalIcon,
 } from "@hugeicons/core-free-icons";
 import { useEffect, useState, type ReactNode } from "react";
 import { NavLink, Outlet, useLocation, useNavigate } from "react-router";
 import { toast } from "sonner";
 import { Icon, type IconData } from "@/components/icon";
-import { BrandLogo, Logo, StatusDot } from "@/components/reco";
+import { BrandLogo, StatusDot } from "@/components/reco";
 import { Button } from "@/components/ui/button";
-import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
+  DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { RenameInput, useCaseActions } from "@/components/case-actions";
@@ -31,7 +32,7 @@ import { KeychainBanner } from "@/components/keychain-banner";
 import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuSeparator, ContextMenuTrigger } from "@/components/ui/context-menu";
 import { useRunner, type CaseRow } from "@/lib/runner";
 import { openExternal, SUPPORT_EMAIL } from "@/lib/native";
-import { UpdateCard, UpdateDot } from "@/components/update-card";
+import { UpdateCard } from "@/components/update-card";
 import { useStore } from "@/lib/store";
 import { useUpdater } from "@/lib/updater";
 import { useMedia } from "@/lib/use-media";
@@ -74,16 +75,15 @@ export function AppLayout() {
     if (state && !state.settings.onboarded) navigate("/welcome", { replace: true });
   }, [state, navigate]);
 
-  // Wide: open = full sidebar, closed = icon rail. Narrow: the sidebar slides over the content.
+  // Like Claude: open = full sidebar; closed = no sidebar at all, just its button by the window
+  // controls. Narrow windows: the sidebar slides over the content.
   useEffect(() => setOpen(!narrow), [narrow]);
   useEffect(() => {
     if (narrow) setOpen(false);
   }, [location.pathname, narrow]);
 
-  const rail = !narrow && !open;
-
   return (
-    <div className="flex h-svh overflow-hidden">
+    <div className="flex h-svh overflow-hidden" style={{ ["--closed-pad" as string]: isTauri ? "124px" : "56px" }}>
       {narrow && open && (
         <div className="fixed inset-0 z-30 bg-black/20 backdrop-blur-[1px] animate-in fade-in" onClick={() => setOpen(false)} />
       )}
@@ -91,23 +91,25 @@ export function AppLayout() {
         className={cn(
           "app-sidebar z-40 flex flex-none flex-col overflow-hidden bg-sidebar transition-[width,transform] duration-200 ease-out",
           narrow ? "fixed inset-y-0 left-0 w-64 shadow-xl" : "relative",
-          !narrow && (open ? "w-64" : isTauri ? "w-[76px]" : "w-14"),
+          !narrow && (open ? "w-64" : "w-0"),
           narrow && !open && "-translate-x-full shadow-none",
         )}
       >
-        {rail ? <IconRail onOpen={() => setOpen(true)} /> : <Sidebar onClose={() => setOpen(false)} />}
+        <div className="flex h-full w-64 flex-col">
+          <Sidebar onClose={() => setOpen(false)} />
+        </div>
       </aside>
 
       <main
-        data-sidebar={narrow && !open ? "closed" : "open"}
+        data-sidebar={open ? "open" : "closed"}
         className="group/main relative flex min-w-0 flex-1 flex-col bg-background"
       >
         <div data-tauri-drag-region className="pointer-events-none absolute inset-x-0 top-0 z-10 h-12">
-          {narrow && !open && (
+          {!open && (
             <Button
               variant="ghost"
               size="icon-sm"
-              className={cn("pointer-events-auto absolute top-2.5 text-muted-foreground", isTauri ? "left-[84px]" : "left-3")}
+              className={cn("pointer-events-auto absolute top-2.5 text-muted-foreground animate-in fade-in", isTauri ? "left-[84px]" : "left-3")}
               onClick={() => setOpen(true)}
               aria-label="Show sidebar"
             >
@@ -124,65 +126,6 @@ export function AppLayout() {
   );
 }
 
-function RailLink({ to, icon, label, end, badge }: { to: string; icon: IconData; label: string; end?: boolean; badge?: number }) {
-  return (
-    <Tooltip>
-      <TooltipTrigger asChild>
-        <NavLink
-          to={to}
-          end={end}
-          aria-label={label}
-          className={({ isActive }) =>
-            cn(
-              "relative inline-flex size-9 items-center justify-center rounded-xl text-muted-foreground transition-colors hover:bg-sidebar-accent hover:text-foreground",
-              isActive && "bg-sidebar-accent text-foreground",
-            )
-          }
-        >
-          <Icon icon={icon} className="size-[18px]" />
-          {!!badge && (
-            <span className="absolute top-0.5 right-0.5 min-w-4 rounded-full bg-primary px-1 text-center text-[9px] leading-4 font-semibold text-primary-foreground ring-2 ring-sidebar">
-              {badge}
-            </span>
-          )}
-        </NavLink>
-      </TooltipTrigger>
-      <TooltipContent side="right">{label}</TooltipContent>
-    </Tooltip>
-  );
-}
-
-function IconRail({ onOpen }: { onOpen: () => void }) {
-  const { state } = useRunner();
-  const pending = state?.approvals.length ?? 0;
-  return (
-    <div className="flex h-full flex-col items-center gap-1 pb-3">
-      {isTauri && <div data-tauri-drag-region className="h-10 w-full flex-none" />}
-      <Tooltip>
-        <TooltipTrigger asChild>
-          <button
-            type="button"
-            onClick={onOpen}
-            aria-label="Open sidebar"
-            className="group/logo relative mt-1.5 mb-2 inline-flex size-9 items-center justify-center rounded-xl text-muted-foreground transition-colors hover:bg-sidebar-accent hover:text-foreground"
-          >
-            <Logo className="size-6 transition-opacity duration-150 group-hover/logo:opacity-0" />
-            <Icon icon={SidebarLeftIcon} className="absolute size-[18px] opacity-0 transition-opacity duration-150 group-hover/logo:opacity-100" />
-          </button>
-        </TooltipTrigger>
-        <TooltipContent side="right">Open sidebar</TooltipContent>
-      </Tooltip>
-      <RailLink to="/" end icon={PencilEdit02Icon} label="New case" />
-      <RailLink to="/approvals" icon={CheckListIcon} label="Approvals" badge={pending} />
-      <RailLink to="/memory" icon={Brain02Icon} label="Memory" />
-      <div className="mt-auto flex flex-col items-center">
-        <UpdateDot />
-        <ProfileMenu compact />
-      </div>
-    </div>
-  );
-}
-
 function Sidebar({ onClose }: { onClose: () => void }) {
   const { state, error } = useRunner();
   const actions = useCaseActions();
@@ -193,10 +136,8 @@ function Sidebar({ onClose }: { onClose: () => void }) {
 
   return (
     <>
-      <div data-tauri-drag-region className={cn("flex h-12 flex-none items-center gap-2 px-3", isTauri && "pl-[90px]")}>
-        <Logo className="pointer-events-none size-[22px]" />
-        <span data-tauri-drag-region className="font-serif text-[17px] font-semibold tracking-tight">Reco</span>
-        <Button variant="ghost" size="icon-sm" className="ml-auto text-muted-foreground" onClick={onClose} aria-label="Hide sidebar">
+      <div data-tauri-drag-region className={cn("flex h-12 flex-none items-center gap-2 px-3", isTauri && "pl-[84px]")}>
+        <Button variant="ghost" size="icon-sm" className={cn("text-muted-foreground", isTauri ? "-ml-0" : "-ml-0")} onClick={onClose} aria-label="Hide sidebar">
           <Icon icon={SidebarLeftIcon} />
         </Button>
       </div>
@@ -337,20 +278,53 @@ function CaseLink({ c, actions }: { c: CaseRow; actions: ReturnType<typeof useCa
           }}
           // The context-menu trigger merges className as a string, so pass a string, not a function.
           className={cn(
-            "flex items-center gap-2.5 rounded-lg px-2 py-1.5 text-[13px] transition-colors hover:bg-sidebar-accent data-[state=open]:bg-sidebar-accent",
+            "group/case flex items-center gap-2.5 rounded-lg px-2 py-1.5 text-[13px] transition-colors hover:bg-sidebar-accent data-[state=open]:bg-sidebar-accent",
             active && "bg-sidebar-accent font-medium",
             c.status === "resolved" && "text-muted-foreground",
           )}
         >
           <BrandLogo name={c.brand || c.title} className={cn(c.status === "resolved" && "opacity-70")} />
           <span className="min-w-0 flex-1 truncate">{c.title}</span>
-          {c.paused ? (
-            <Icon icon={PauseIcon} className="size-3 text-muted-foreground" />
-          ) : c.status === "needs_you" ? (
-            <span className="size-1.5 flex-none rounded-full bg-primary" aria-label="Needs you" />
-          ) : c.running || c.status === "working" ? (
-            <StatusDot status="working" />
-          ) : null}
+          <span className="flex size-5 flex-none items-center justify-center group-hover/case:hidden group-has-[[data-state=open]]/case:hidden">
+            {c.paused ? (
+              <Icon icon={PauseIcon} className="size-3 text-muted-foreground" />
+            ) : c.status === "needs_you" ? (
+              <span className="size-1.5 rounded-full bg-primary" aria-label="Needs you" />
+            ) : c.running || c.status === "working" ? (
+              <StatusDot status="working" />
+            ) : null}
+          </span>
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <button
+                type="button"
+                aria-label={`More for ${c.title}`}
+                onClick={(e) => e.preventDefault()}
+                className="-mr-1 hidden size-6 flex-none items-center justify-center rounded-md text-muted-foreground hover:bg-background/70 hover:text-foreground group-hover/case:inline-flex data-[state=open]:inline-flex"
+              >
+                <Icon icon={MoreHorizontalIcon} className="size-4" />
+              </button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="start" side="right" className="w-52" onClick={(e) => e.stopPropagation()}>
+              <DropdownMenuItem onSelect={() => actions.startRename(c.id)}>
+                <Icon icon={PencilEdit02Icon} />
+                Rename
+              </DropdownMenuItem>
+              <DropdownMenuItem onSelect={() => void actions.togglePause(c)}>
+                <Icon icon={c.paused ? PlayIcon : PauseIcon} />
+                {c.paused ? "Resume" : "Pause"}
+              </DropdownMenuItem>
+              <DropdownMenuItem onSelect={() => void actions.toggleResolved(c)}>
+                <Icon icon={Tick02Icon} />
+                {c.status === "resolved" ? "Reopen" : "Mark as resolved"}
+              </DropdownMenuItem>
+              <DropdownMenuSeparator />
+              <DropdownMenuItem variant="destructive" onSelect={() => actions.askDelete(c)}>
+                <Icon icon={Delete02Icon} />
+                Delete
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
         </NavLink>
       </ContextMenuTrigger>
       <ContextMenuContent className="w-52">

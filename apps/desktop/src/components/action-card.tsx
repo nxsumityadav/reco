@@ -18,7 +18,7 @@ const BODY_KEYS = ["body", "text", "commentary", "content", "message"];
 const TO_KEYS = ["recipient_email", "to", "page_url", "url"];
 
 /** A step waiting for the user: who it goes to, what it says, approve / edit / skip. */
-export function ActionCard({ caseId, row }: { caseId: string; row: Approval }) {
+export function ActionCard({ caseId, row, bare }: { caseId: string; row: Approval; bare?: boolean }) {
   const { api } = useRunner();
   const bodyKey = BODY_KEYS.find((k) => typeof row.args[k] === "string");
   const toKey = TO_KEYS.find((k) => typeof row.args[k] === "string");
@@ -46,7 +46,7 @@ export function ActionCard({ caseId, row }: { caseId: string; row: Approval }) {
   const details = Object.entries(row.args).filter(([k, v]) => k !== bodyKey && k !== toKey && (typeof v === "string" || typeof v === "number") && String(v).length < 200);
 
   return (
-    <div className={cn("rounded-2xl bg-card p-4 ring-1 ring-border/70", !pending && "opacity-70")}>
+    <div className={cn(!bare && "rounded-2xl bg-card p-4 ring-1 ring-border/70", !pending && "opacity-70")}>
       <div className="flex items-center gap-2.5">
         {channelLogo[row.channel] ? (
           <BrandLogo id={channelLogo[row.channel]} className="size-6 rounded-lg" />

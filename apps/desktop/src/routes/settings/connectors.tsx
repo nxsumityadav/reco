@@ -41,6 +41,7 @@ export function ConnectorsSettings() {
   return (
     <>
       <SettingsHeader title="Connectors" />
+      <KeysMode />
       <div className="-mx-1 mb-6 overflow-x-auto px-1 pb-1">
         <Segmented
           value={tab}
@@ -314,5 +315,47 @@ export function KeyDialog({
         )}
       </DialogContent>
     </Dialog>
+  );
+}
+
+/**
+ * Reco Cloud uses Reco's own Composio, Steel browser and search keys, free within daily limits.
+ * Those keys live on Reco's servers, so Cloud needs a Reco account; until sign-in ships, your own
+ * keys below are what Reco uses.
+ */
+function KeysMode() {
+  const { api, state, refresh } = useRunner();
+  const mode = state?.settings.keysMode ?? "cloud";
+  const signedIn = false; // Supabase sign-in comes next
+  return (
+    <div className="mb-8 rounded-2xl bg-secondary/50 p-4">
+      <div className="flex flex-wrap items-center gap-3">
+        <div className="min-w-0 flex-1">
+          <div className="text-[14px] font-medium">Where your connectors come from</div>
+          <div className="mt-0.5 text-[13px] text-muted-foreground">
+            {mode === "cloud"
+              ? "Reco's own Gmail, browser and search connections, free within daily limits."
+              : "Your own keys below. Nothing goes through Reco's servers."}
+          </div>
+        </div>
+        <Segmented
+          value={mode}
+          onChange={async (v) => {
+            await api?.patchSettings({ keysMode: v });
+            await refresh();
+          }}
+          ariaLabel="Connector keys"
+          options={[
+            { value: "cloud", label: "Reco Cloud" },
+            { value: "own", label: "Your own keys" },
+          ]}
+        />
+      </div>
+      {mode === "cloud" && !signedIn && (
+        <p className="mt-3 rounded-xl bg-background/70 px-3 py-2 text-[12px] text-muted-foreground">
+          Reco Cloud turns on once you sign in to a Reco account (coming soon). Until then, Reco uses your own keys below.
+        </p>
+      )}
+    </div>
   );
 }

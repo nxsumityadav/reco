@@ -19,54 +19,108 @@ function run(bin: string, args: string[], timeoutMs = 45_000): Promise<string> {
 }
 
 /**
- * A browser session on this Mac, driven through agent-browser. One isolated session per case,
- * shown in a real Chrome window (headed) so the user can watch and take over.
+ * One Chrome for all of Reco, on this Mac, driven through agent-browser. Each case works in its own
+ * labelled tab, so many cases never open many browser windows. All commands go through one queue:
+ * switch to the case's tab, then act, so two cases can't type into each other's pages.
  */
+const SESSION = "reco";
+const base = ["--session", SESSION, "--headed"];
+let queue: Promise<unknown> = Promise.resolve();
+function exclusive<T>(fn: () => Promise<T>): Promise<T> {
+  const p = queue.then(fn, fn);
+  queue = p.catch(() => {});
+  return p;
+}
+
+const labelOf = (caseId: string) => `case-${caseId.replace(/[^a-zA-Z0-9]/g, "").slice(0, 24)}`;
+const opened = new Set<string>();
+
+/** Switch to the case's tab, opening it the first time. */
+async function useTab(bin: string, caseId: string) {
+  const label = labelOf(caseId);
+  if (opened.has(label)) {
+    try {
+      await run(bin, [...base, "tab", label], 15_000);
+      return;
+    } catch {
+      opened.delete(label); // closed by the user: open it again
+    }
+  }
+  await run(bin, [...base, "tab", "new", "--label", label], 30_000).catch(async () => {
+    // The label may survive from an earlier run of the runner: just switch to it.
+    await run(bin, [...base, "tab", label], 15_000);
+  });
+  opened.add(label);
+}
+
+async function screenshot(bin: string, caseId: string, shotsDir: string) {
+  const file = join(shotsDir, `${caseId}.png`);
+  await run(bin, [...base, "screenshot", file], 20_000);
+  return file;
+}
+
+/** A fresh picture of the case's tab, for the Browser panel's Refresh. */
+export function refreshShot(caseId: string, shotsDir: string) {
+  const bin = findAgentBrowser();
+  if (!bin) return Promise.reject(new Error("agent-browser isn't installed"));
+  return exclusive(async () => {
+    await useTab(bin, caseId);
+    return screenshot(bin, caseId, shotsDir);
+  });
+}
+
+/**
+ * Type one of the user's details into whatever field has focus in the case's tab. The value comes
+ * straight from the vault and is never shown to the model.
+ */
+export function typeIntoFocused(caseId: string, value: string, shotsDir: string) {
+  const bin = findAgentBrowser();
+  if (!bin) return Promise.reject(new Error("agent-browser isn't installed"));
+  return exclusive(async () => {
+    await useTab(bin, caseId);
+    await run(bin, [...base, "keyboard", "type", value], 20_000);
+    return screenshot(bin, caseId, shotsDir).catch(() => null);
+  });
+}
+
 export function localBrowser(caseId: string, shotsDir: string, onShot: (file: string, url: string) => void): BrowserSession {
   const bin = findAgentBrowser();
   if (!bin) throw new Error("agent-browser isn't installed. Run: brew install agent-browser && agent-browser install");
-  const session = `reco-${caseId.replace(/[^a-zA-Z0-9-]/g, "").slice(0, 24)}`;
-  const base = ["--session", session, "--headed"];
   let current = "";
   mkdirSync(shotsDir, { recursive: true });
 
   const shot = async () => {
-    const file = join(shotsDir, `${caseId}.png`);
     try {
-      await run(bin, [...base, "screenshot", file], 20_000);
+      const file = await screenshot(bin, caseId, shotsDir);
       onShot(file, current);
     } catch {
       /* a missing screenshot never fails the step */
     }
   };
-  const snapshot = async () => {
-    const out = await run(bin, [...base, "snapshot", "-i"]);
-    await shot();
-    return out.slice(0, 12_000);
-  };
+  // Every step: own the browser, switch to this case's tab, act, then snapshot.
+  const step = (args: string[]) =>
+    exclusive(async () => {
+      await useTab(bin, caseId);
+      if (args.length) await run(bin, [...base, ...args]);
+      const out = await run(bin, [...base, "snapshot", "-i"]);
+      await shot();
+      return out.slice(0, 12_000);
+    });
 
   return {
     async open(url) {
       current = url;
-      await run(bin, [...base, "open", url]);
-      return snapshot();
+      return step(["open", url]);
     },
-    snapshot,
-    async fill(ref, value) {
-      await run(bin, [...base, "fill", ref, value]);
-      return snapshot();
-    },
-    async click(ref) {
-      await run(bin, [...base, "click", ref]);
-      return snapshot();
-    },
-    async upload(ref, path) {
-      await run(bin, [...base, "upload", ref, path]);
-      return snapshot();
-    },
+    snapshot: () => step([]),
+    fill: (ref, value) => step(["fill", ref, value]),
+    click: (ref) => step(["click", ref]),
+    upload: (ref, path) => step(["upload", ref, path]),
     liveUrl: () => null,
     async close() {
-      await run(bin, [...base, "close"]).catch(() => {});
+      // Close only this case's tab; the shared browser stays for other cases.
+      await exclusive(() => run(bin, [...base, "tab", "close", labelOf(caseId)]).catch(() => "")).catch(() => {});
+      opened.delete(labelOf(caseId));
     },
   };
 }

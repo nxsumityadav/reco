@@ -19,7 +19,9 @@ export type Pause =
       batch?: { id: string; index: number; all: { question: string; why: string; options: string[]; acceptFiles?: boolean }[] };
     }
   | { type: "approval"; tool: string; args: Record<string, unknown>; reason: string }
-  | { type: "handoff"; reason: string };
+  | { type: "handoff"; reason: string }
+  | { type: "plan"; title: string; steps: string[] }
+  | { type: "connect"; toolkit: string; reason: string };
 
 /** What the app sends back to resume. */
 export type Resume =
@@ -142,16 +144,18 @@ export function buildCaseGraph(o: BuildOptions) {
 
     // Pause for everything that needs the user, in order. On resume, interrupt() returns the
     // stored answers and execution continues below.
-    const asks = planned.filter((p) => p.name === "ask_user");
+    // Models sometimes name the field differently; never show "undefined" as a question.
     const asQuestion = (a: Record<string, unknown>) => ({
-      question: String(a.question),
+      question: String(a.question ?? a.title ?? a.text ?? a.prompt ?? "").trim(),
       why: String(a.why ?? ""),
       options: (a.options as string[]) ?? [],
       acceptFiles: Boolean(a.accept_files),
     });
+    const asks = planned.filter((p) => p.name === "ask_user" && asQuestion(p.args).question);
     const batch = asks.length > 1 ? { id: asks[0].id, all: asks.map((a) => asQuestion(a.args)) } : undefined;
     for (const p of planned) {
       if (p.name === "ask_user") {
+        if (!asks.includes(p)) continue; // no question text: sent back to the model below
         p.resume = interrupt<Pause, Resume>({
           type: "question",
           ...asQuestion(p.args),
@@ -159,6 +163,11 @@ export function buildCaseGraph(o: BuildOptions) {
         });
       } else if (p.name === "request_handoff") {
         p.resume = interrupt<Pause, Resume>({ type: "handoff", reason: String(p.args.reason) });
+      } else if (p.name === "request_connector") {
+        p.resume = interrupt<Pause, Resume>({ type: "connect", toolkit: String(p.args.toolkit), reason: String(p.args.why ?? "") });
+      } else if (p.name === "propose_plan") {
+        const steps = Array.isArray(p.args.steps) ? (p.args.steps as unknown[]).map(String).filter(Boolean) : [];
+        p.resume = interrupt<Pause, Resume>({ type: "plan", title: String(p.args.title ?? "Plan"), steps });
       } else if (p.d.kind === "ask") {
         p.resume = interrupt<Pause, Resume>({ type: "approval", tool: p.name, args: p.args, reason: p.d.reason });
       }
@@ -170,6 +179,10 @@ export function buildCaseGraph(o: BuildOptions) {
       const reply = (content: string) => out.push(new ToolMessage({ tool_call_id: p.id, content }));
 
       if (p.name === "ask_user") {
+        if (!p.resume) {
+          reply('ask_user needs a "question": the short text to show the user. Call it again with one.');
+          continue;
+        }
         const r = p.resume as { answer: string; fileIds?: string[] };
         reply(
           `The user answered: ${r.answer}` +
@@ -179,6 +192,22 @@ export function buildCaseGraph(o: BuildOptions) {
       }
       if (p.name === "request_handoff") {
         reply("The user finished and handed the browser back. Take a fresh snapshot before continuing.");
+        continue;
+      }
+      if (p.name === "request_connector") {
+        const r = p.resume as { approved: boolean };
+        reply(
+          r?.approved
+            ? `The user connected ${p.args.toolkit}. Go ahead with the step that needed it.`
+            : `The user chose not to connect ${p.args.toolkit}. Continue without it: draft the message for them to send themselves, or ask what they'd prefer.`,
+        );
+        continue;
+      }
+      if (p.name === "propose_plan") {
+        const r = p.resume as { approved: boolean; args?: { steps?: string[]; note?: string } };
+        const steps = r?.args?.steps?.length ? r.args.steps : ((p.args.steps as string[]) ?? []);
+        if (r?.approved) reply(`The user approved the plan${r.args?.steps ? " (with their edits)" : ""}. Follow it:\n${steps.map((s, i) => `${i + 1}. ${s}`).join("\n")}`);
+        else reply(`The user wants a different plan${r?.args?.note ? `: ${r.args.note}` : ""}. Revise it and propose it again.`);
         continue;
       }
       if (p.d.kind === "deny") {

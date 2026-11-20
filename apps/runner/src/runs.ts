@@ -20,7 +20,7 @@ import {
   type Services,
 } from "@reco/agent";
 import { z } from "zod";
-import { localBrowser, findAgentBrowser } from "./browser";
+import { findAgentBrowser, localBrowser, refreshShot, typeIntoFocused } from "./browser";
 import { FileSaver } from "./saver";
 import type { CaseRow, Source, Store, ThreadRow, ToolStepRow } from "./store";
 
@@ -98,7 +98,17 @@ const approvalTitle = (toolName: string) =>
 export class Runner {
   private saver: FileSaver;
   private running = new Set<string>();
-  private queue = new Map<string, Resume | { message: string }[]>();
+  /** Inputs that arrived while a case was running; they run in order right after. */
+  private queue = new Map<string, ({ message: string } | { resume: Resume })[]>();
+
+  private enqueue(caseId: string, input: { message: string } | { resume: Resume }) {
+    if (this.running.has(caseId)) {
+      this.queue.set(caseId, [...(this.queue.get(caseId) ?? []), input]);
+      return true;
+    }
+    void this.run(caseId, input);
+    return false;
+  }
   private composio: GuardedTool[] | null = null;
 
   constructor(
@@ -137,6 +147,10 @@ export class Runner {
         list: async () => s.memory(),
         write: async (_u, path, content, by) => {
           s.writeMemory(path, content, by);
+          this.emit({ type: "state" });
+        },
+        remove: async (_u, path) => {
+          s.deleteMemory(path);
           this.emit({ type: "state" });
         },
       },
@@ -262,7 +276,7 @@ export class Runner {
   private timed(caseId: string, g: GuardedTool): GuardedTool {
     const original = g.tool;
     const meta = toolLabel[original.name];
-    if (original.name === "ask_user" || original.name === "request_handoff") return g;
+    if (original.name === "ask_user" || original.name === "request_handoff" || original.name === "propose_plan" || original.name === "request_connector") return g;
     const wrapped = tool(
       async (args: Record<string, unknown>) => {
         const step: ToolStepRow = {
@@ -334,15 +348,30 @@ export class Runner {
 
   message(caseId: string, text: string, fileIds: string[] = []) {
     for (const f of fileIds) this.reassignFile(f, caseId);
+    const thread = this.store.thread(caseId);
     this.store.push(caseId, { type: "user", text, fileIds });
-    this.emit({ type: "case", caseId });
-    if (this.running.has(caseId)) {
-      const q = (this.queue.get(caseId) as { message: string }[] | undefined) ?? [];
-      this.queue.set(caseId, [...q, { message: text }]);
-      return { queued: true };
+
+    // Writing while Reco waits on questions answers them: the open questions are hidden and the
+    // agent resumes with what the user wrote.
+    const open = thread.filter((r) => r.type === "question" && r.status === "pending");
+    if (open.length) {
+      for (const q of open) this.store.updateRow(caseId, q.id, { status: "skipped", waiting: false } as Partial<ThreadRow>);
+      this.emit({ type: "case", caseId });
+      const answer = `(The user didn't pick an option. They wrote instead:) ${text}`;
+      return { queued: this.enqueue(caseId, { resume: { answer, fileIds } }) };
     }
-    void this.run(caseId, { message: text });
-    return { queued: false };
+
+    // Writing while an approval waits means "not this": decline it, then read the message.
+    const approval = thread.find((r) => r.type === "approval" && r.status === "pending");
+    if (approval) {
+      this.store.updateRow(caseId, approval.id, { status: "declined" } as Partial<ThreadRow>);
+      this.enqueue(caseId, { resume: { approved: false } });
+      this.emit({ type: "case", caseId });
+      return { queued: this.enqueue(caseId, { message: text }) };
+    }
+
+    this.emit({ type: "case", caseId });
+    return { queued: this.enqueue(caseId, { message: text }) };
   }
 
   answer(caseId: string, rowId: string, answer: string, fileIds: string[] = []) {
@@ -355,7 +384,7 @@ export class Runner {
     const head = thread.find((r) => r.type === "question" && r.waiting);
     const resume = !head || head.id === rowId;
     this.store.updateRow(caseId, rowId, { answer, fileIds, status: "answered", waiting: false } as Partial<ThreadRow>);
-    if (resume) void this.run(caseId, { resume: { answer, fileIds } });
+    if (resume) this.enqueue(caseId, { resume: { answer, fileIds } });
     else this.emit({ type: "case", caseId });
   }
 
@@ -373,12 +402,30 @@ export class Runner {
       const c = this.store.case(caseId)!;
       this.store.patchCase(caseId, { allowedDomains: [...new Set([...c.allowedDomains, hostOf(row.args.page_url)])] });
     }
-    void this.run(caseId, { resume: { approved, args } });
+    this.enqueue(caseId, { resume: { approved, args } });
+  }
+
+  /** The user connected the app Reco asked for (or said not now). */
+  connected(caseId: string, rowId: string, connected: boolean) {
+    const row = this.store.thread(caseId).find((r) => r.id === rowId);
+    if (!row || row.type !== "connect" || row.status !== "pending") throw new Error("Already done");
+    this.store.updateRow(caseId, rowId, { status: connected ? "connected" : "skipped" } as Partial<ThreadRow>);
+    this.enqueue(caseId, { resume: { approved: connected } });
+  }
+
+  /** Approve the plan (optionally edited), or send it back with a note. */
+  plan(caseId: string, rowId: string, approved: boolean, steps?: string[], note?: string) {
+    const row = this.store.thread(caseId).find((r) => r.id === rowId);
+    if (!row || row.type !== "plan" || row.status !== "pending") throw new Error("That plan was already decided");
+    const clean = steps?.map((s) => s.trim()).filter(Boolean);
+    const edited = clean && JSON.stringify(clean) !== JSON.stringify(row.steps) ? clean : undefined;
+    this.store.updateRow(caseId, rowId, { status: approved ? "approved" : "changes", ...(edited ? { steps: edited } : {}), ...(note ? { note } : {}) } as Partial<ThreadRow>);
+    this.enqueue(caseId, { resume: { approved, args: { ...(edited ? { steps: edited } : {}), ...(note ? { note } : {}) } } });
   }
 
   handBack(caseId: string, rowId: string) {
     this.store.updateRow(caseId, rowId, { status: "done" } as Partial<ThreadRow>);
-    void this.run(caseId, { resume: { handedBack: true } });
+    this.enqueue(caseId, { resume: { handedBack: true } });
   }
 
   /** Periodic wake-up: cases whose next check is due run again. */
@@ -393,7 +440,11 @@ export class Runner {
   }
 
   private async run(caseId: string, input: { message: string } | { resume: Resume }) {
-    if (this.running.has(caseId)) return;
+    // Never drop an input: if this case is mid-run, it goes next.
+    if (this.running.has(caseId)) {
+      this.queue.set(caseId, [...(this.queue.get(caseId) ?? []), input]);
+      return;
+    }
     const c = this.store.case(caseId);
     if (!c) return;
     const model = this.model(c);
@@ -464,11 +515,17 @@ export class Runner {
         if (row.type === "question" && row.status === "answered") {
           // Already answered while the agent was on an earlier question: carry straight on.
           followUp = { resume: { answer: row.answer ?? "", fileIds: row.fileIds ?? [] } };
+        } else if (row.type === "question" && row.status === "skipped") {
+          followUp = { resume: { answer: "(Not answered: the user wrote a message instead, see above.)" } };
         } else this.store.updateRow(caseId, row.id, { waiting: true } as Partial<ThreadRow>);
       } else if (p?.type === "approval") {
         this.store.push(caseId, { type: "approval", tool: p.tool, channel: channelOf(p.tool), title: approvalTitle(p.tool), args: p.args, reason: p.reason, status: "pending" });
       } else if (p?.type === "handoff") {
         this.store.push(caseId, { type: "handoff", reason: p.reason, status: "pending" });
+      } else if (p?.type === "connect") {
+        this.store.push(caseId, { type: "connect", toolkit: p.toolkit, reason: p.reason, status: "pending" });
+      } else if (p?.type === "plan") {
+        this.store.push(caseId, { type: "plan", title: p.title, steps: p.steps, status: "pending" });
       }
 
       const now = this.store.case(caseId)!;
@@ -492,7 +549,7 @@ export class Runner {
         void this.run(caseId, followUp);
         return;
       }
-      const q = this.queue.get(caseId) as { message: string }[] | undefined;
+      const q = this.queue.get(caseId);
       if (q?.length) {
         const [next, ...rest] = q;
         this.queue.set(caseId, rest);
@@ -559,6 +616,26 @@ export class Runner {
 
   shot(caseId: string) {
     return join(this.store.p("shots"), `${caseId}.png`);
+  }
+
+  /** Take a fresh picture of the case's browser tab. */
+  async refreshShot(caseId: string) {
+    await refreshShot(caseId, this.store.p("shots"));
+    this.emit({ type: "case", caseId });
+  }
+
+  /**
+   * Type one of the user's details into the focused field of the case's browser tab. Name and email
+   * come from the profile; phone, address and PIN from the vault. The model never sees them.
+   */
+  async fillDetail(caseId: string, field: "name" | "email" | "phone" | "address" | "pin_code") {
+    const profile = this.store.settings().profile;
+    const value =
+      field === "name" ? profile.name : field === "email" ? this.secrets.vault.email || profile.email : this.secrets.vault[field];
+    if (!value) throw new Error(`Add your ${field === "pin_code" ? "PIN code" : field} in Settings → Profile first.`);
+    await typeIntoFocused(caseId, value, this.store.p("shots"));
+    this.store.audit(caseId, "user_filled_detail", { field });
+    this.emit({ type: "case", caseId });
   }
 }
 

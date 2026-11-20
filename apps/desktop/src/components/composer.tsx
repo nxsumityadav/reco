@@ -268,24 +268,6 @@ export function Composer({
             <Tooltip>
               <TooltipTrigger asChild>
                 <Button
-                  variant="ghost"
-                  size="icon-sm"
-                  className="text-muted-foreground"
-                  aria-label="Cancel dictation"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    dictation.cancel();
-                    setValue(base.current);
-                  }}
-                >
-                  <Icon icon={Cancel01Icon} />
-                </Button>
-              </TooltipTrigger>
-              <TooltipContent>Cancel · Esc</TooltipContent>
-            </Tooltip>
-            <Tooltip>
-              <TooltipTrigger asChild>
-                <Button
                   variant="secondary"
                   size="icon-sm"
                   className="rounded-lg"

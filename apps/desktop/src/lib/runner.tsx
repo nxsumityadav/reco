@@ -46,11 +46,13 @@ export type Row = { id: string; at: string } & (
   | { type: "user"; text: string; fileIds?: string[] }
   | { type: "agent"; text: string; sources?: Source[] }
   | { type: "tools"; title: string; steps: ToolStep[] }
-  | { type: "question"; question: string; why: string; options: string[]; acceptFiles?: boolean; answer?: string; status: "pending" | "answered" }
+  | { type: "question"; question: string; why?: string; options: string[]; acceptFiles?: boolean; answer?: string; status: "pending" | "answered" | "skipped" }
   | { type: "approval"; tool: string; channel: Channel; title: string; args: Record<string, unknown>; reason: string; status: "pending" | "approved" | "declined" }
   | { type: "artifact"; fileId: string; name: string; caption?: string }
   | { type: "browser"; site: string; status: "live" | "paused" | "done"; steps: { label: string; done: boolean }[] }
   | { type: "handoff"; reason: string; status: "pending" | "done" }
+  | { type: "plan"; title: string; steps: string[]; note?: string; status: "pending" | "approved" | "changes" }
+  | { type: "connect"; toolkit: string; reason: string; status: "pending" | "connected" | "skipped" }
   | { type: "notice"; tone: "info" | "error"; text: string }
 );
 
@@ -71,6 +73,7 @@ export interface Settings {
   profile: { name: string; email: string; city: string; state: string };
   prefs: Prefs;
   onboarded: boolean;
+  keysMode?: "cloud" | "own";
 }
 
 export interface Prefs {
@@ -151,6 +154,12 @@ export class Api {
     this.req(`/cases/${id}/rows/${row}/answer`, { method: "POST", body: JSON.stringify({ answer, fileIds }) });
   decide = (id: string, row: string, approved: boolean, args?: Record<string, unknown>) =>
     this.req(`/cases/${id}/rows/${row}/decide`, { method: "POST", body: JSON.stringify({ approved, args }) });
+  browserRefresh = (id: string) => this.req(`/cases/${id}/browser/refresh`, { method: "POST" });
+  browserFill = (id: string, field: string) => this.req(`/cases/${id}/browser/fill`, { method: "POST", body: JSON.stringify({ field }) });
+  connected = (id: string, row: string, connected: boolean) =>
+    this.req(`/cases/${id}/rows/${row}/connected`, { method: "POST", body: JSON.stringify({ connected }) });
+  plan = (id: string, row: string, approved: boolean, steps?: string[], note?: string) =>
+    this.req(`/cases/${id}/rows/${row}/plan`, { method: "POST", body: JSON.stringify({ approved, steps, note }) });
   handBack = (id: string, row: string) => this.req(`/cases/${id}/rows/${row}/handback`, { method: "POST" });
   upload = (files: File[], caseId?: string) => {
     const form = new FormData();
