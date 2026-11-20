@@ -15,6 +15,7 @@ export interface CaseRow {
   status: CaseStatus;
   stage: number;
   orderRef?: string;
+  goal?: string;
   amount?: string;
   nextCheckAt?: string;
   allowedRecipients: string[];

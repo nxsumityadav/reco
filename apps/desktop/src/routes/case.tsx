@@ -956,9 +956,8 @@ function Rail({
               <div className="mt-1 grid w-full grid-cols-2 gap-2">
                 <Fact label="Amount" value={c.amount ?? "—"} />
                 <Fact label="Next check" value={c.paused ? "Paused" : nextCheck} />
-                <div className="col-span-2">
-                  <Fact label="Order" value={c.orderRef ?? "—"} />
-                </div>
+                <Fact label="Order" value={c.orderRef ?? "—"} wrap="id" />
+                <Fact label="Goal" value={c.goal ?? "Working it out"} wrap="text" muted={!c.goal} />
               </div>
             </div>
             <div>
@@ -1012,11 +1011,20 @@ function Rail({
   );
 }
 
-function Fact({ label, value }: { label: string; value: string }) {
+/** One fact on the case card. `wrap` lets long values show in full: an order ID breaks anywhere, the goal wraps by word. */
+function Fact({ label, value, wrap, muted }: { label: string; value: string; wrap?: "id" | "text"; muted?: boolean }) {
   return (
-    <div className="rounded-inner bg-sidebar px-3 py-2">
+    <div className="min-w-0 rounded-inner bg-sidebar px-3 py-2" title={value}>
       <div className="text-[11px] text-muted-foreground">{label}</div>
-      <div className="selectable mt-0.5 truncate text-[13px] font-medium tabular-nums">{value}</div>
+      <div
+        className={cn(
+          "selectable mt-0.5 text-[13px] font-medium tabular-nums",
+          wrap === "text" ? "line-clamp-4 leading-snug" : wrap === "id" ? "leading-snug break-all" : "truncate",
+          muted && "font-normal text-muted-foreground",
+        )}
+      >
+        {value}
+      </div>
     </div>
   );
 }

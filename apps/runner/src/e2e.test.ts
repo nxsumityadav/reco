@@ -324,6 +324,8 @@ test("a plan is approved, worked through step by step, and every run sees its pr
   assert.deepEqual(plan.steps, ["Email Swiggy support", "Confirm the refund"]);
   assert.deepEqual(plan.progress, ["todo", "todo"]);
   assert.match(plan.plan, /## Goal/);
+  // The plan's goal is the case's goal, shown on the case card.
+  assert.equal(proposed.case.goal, "Refund the duplicate ₹999 charge");
 
   await api(`/cases/${id}/rows/${plan.id}/plan`, { method: "POST", body: JSON.stringify({ approved: true }) });
   const done = await until(
@@ -333,6 +335,8 @@ test("a plan is approved, worked through step by step, and every run sees its pr
   const after = done.thread.find((r: { type: string }) => r.type === "plan");
   assert.equal(after.status, "approved");
   assert.deepEqual(after.progress, ["done", "done"]);
+  // Not confirmed resolved yet, nothing waiting on the user: the next chase is booked.
+  assert.ok(done.case.nextCheckAt && Date.parse(done.case.nextCheckAt) > Date.now() + 3600_000, `next chase booked: ${done.case.nextCheckAt}`);
   // Right after approval the agent got the plan to follow...
   assert.match(JSON.stringify(seen[seen.length - 1]), /approved the plan/);
   // ...and every later run (a check-in or a new message) sees it with each step's progress.

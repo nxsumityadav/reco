@@ -296,3 +296,34 @@ test("the step budget is per run: a run that uses it ends quietly, and the next 
   await g.invoke({ ...start, messages: [{ role: "user", content: "Continue." }] }, { configurable: { thread_id: "tb", reco_run: "r2" }, recursionLimit: 200 });
   assert.equal(model.seen.length, MAX_MODEL_STEPS * 2, "a new run gets a full budget again");
 });
+
+test("loop guard: the same call a third time in one run is skipped, with a nudge to try another way", async () => {
+  const s = setup();
+  const same = { name: "Flipkart" };
+  const model = new ScriptedModel([
+    call("brand_lookup", same, "l1"),
+    call("brand_lookup", same, "l2"),
+    call("brand_lookup", same, "l3"),
+    new AIMessage("Using what I have."),
+  ]);
+  const g = buildCaseGraph({ model, tools: s.tools, services: s.services, checkpointer: new MemorySaver() });
+  await g.invoke(start, { configurable: { thread_id: "loop1" } });
+  const toolReplies = model.seen.at(-1)!.filter((m) => m instanceof ToolMessage).map((m) => String(m.content));
+  assert.equal(toolReplies.length, 3);
+  assert.doesNotMatch(toolReplies[1], /Skipped/, "a second identical call still runs");
+  assert.match(toolReplies[2], /Skipped: you already ran brand_lookup with exactly this input 2 times/);
+  assert.match(toolReplies[2], /another way/);
+  assert.ok(s.events.some((e) => e.kind === "tool_repeat_blocked"));
+});
+
+test("loop guard: a new message from the user starts a fresh count", async () => {
+  const s = setup();
+  const same = { name: "Flipkart" };
+  const model = new ScriptedModel([call("brand_lookup", same, "a1"), call("brand_lookup", same, "a2"), new AIMessage("ok"), call("brand_lookup", same, "a3"), new AIMessage("ok again")]);
+  const g = buildCaseGraph({ model, tools: s.tools, services: s.services, checkpointer: new MemorySaver() });
+  const cfg = { configurable: { thread_id: "loop2" } };
+  await g.invoke(start, cfg);
+  await g.invoke({ messages: [{ role: "user", content: "Any news?" }] } as never, cfg);
+  const last = model.seen.at(-1)!.filter((m) => m instanceof ToolMessage).map((m) => String(m.content)).at(-1)!;
+  assert.doesNotMatch(last, /Skipped/);
+});

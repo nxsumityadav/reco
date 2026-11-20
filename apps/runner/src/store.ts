@@ -25,6 +25,8 @@ export interface CaseRow {
   stage: number;
   orderRef?: string;
   amount?: string;
+  /** What "done" means for this case, kept current by the agent ("Full refund of ₹27,990"). */
+  goal?: string;
   nextCheckAt?: string;
   allowedRecipients: string[];
   allowedDomains: string[];

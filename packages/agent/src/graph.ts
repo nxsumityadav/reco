@@ -217,10 +217,23 @@ export function buildCaseGraph(o: BuildOptions) {
       }
     }
 
+    // Loop guard: what this run has already called, and how the last few calls went.
+    const seen = callsThisRun(state.messages);
+    const failStreak = trailingFailures(state.messages);
+
     const out: BaseMessage[] = [];
     let sent = 0;
     for (const p of planned) {
       const reply = (content: string) => out.push(new ToolMessage({ tool_call_id: p.id, content }));
+      const repeats = seen.get(signature(p.name, p.args)) ?? 0;
+      if (repeats >= 2 && !REPEATABLE.has(p.name) && !PAUSES.has(p.name)) {
+        reply(
+          `Skipped: you already ran ${p.name} with exactly this input ${repeats} times in this run, and the results are above. Repeating it won't change them. ` +
+            "Use what you have, or get there another way: a different tool or source, another channel or address, the next step on the ladder, or ask the user.",
+        );
+        await o.services.events.log(state.caseId, "tool_repeat_blocked", { tool: p.name });
+        continue;
+      }
 
       if (p.name === "ask_user") {
         if (!p.resume) {
@@ -281,7 +294,11 @@ export function buildCaseGraph(o: BuildOptions) {
       } catch (e) {
         await o.services.events.log(state.caseId, "tool_failed", { tool: p.name, error: String(e) });
         const msg = e instanceof Error ? e.message : String(e);
-        reply(`The tool failed: ${o.vault ? await redact(msg, o.vault) : msg}. Don't retry the same call more than once.`);
+        const stuck = failStreak + 1 >= 3;
+        reply(
+          `The tool failed: ${o.vault ? await redact(msg, o.vault) : msg}. Don't retry the same call more than once.` +
+            (stuck ? " That's several failures in a row: stop and rethink. Work out why, then take a different route (another tool, channel or source), or tell the user plainly what's blocked and the best next option." : ""),
+        );
       }
     }
     return { messages: out, sentThisRun: sent };
@@ -301,4 +318,47 @@ export function buildCaseGraph(o: BuildOptions) {
     .addConditionalEdges("agent", route, ["tools", END])
     .addEdge("tools", "agent")
     .compile({ checkpointer: o.checkpointer });
+}
+
+
+// ── Loop guard ──────────────────────────────────────────────────────────────
+/** Tools that are normal to call again with the same input (the page or inbox may have changed). */
+const REPEATABLE = new Set(["browser_snapshot", "browser_screenshot", "case_files", "GMAIL_FETCH_EMAILS", "GMAIL_FETCH_MESSAGE_BY_THREAD_ID", "plan_step"]);
+/** Calls that pause for the user; never blocked here. */
+const PAUSES = new Set(["ask_user", "request_handoff", "request_connector", "propose_plan"]);
+
+const stable = (v: unknown): unknown =>
+  Array.isArray(v) ? v.map(stable) : v && typeof v === "object" ? Object.fromEntries(Object.keys(v as object).sort().map((k) => [k, stable((v as Record<string, unknown>)[k])])) : v;
+export const signature = (name: string, args: unknown) => `${name}:${JSON.stringify(stable(args))}`;
+
+/** The run starts at the last message from the user (or the scheduled check that woke it). */
+function sinceRunStart(messages: BaseMessage[]): BaseMessage[] {
+  let i = messages.length - 1;
+  while (i >= 0 && !(messages[i] instanceof HumanMessage || messages[i].getType?.() === "human")) i--;
+  return messages.slice(i + 1);
+}
+
+/** How many times each (tool, input) was already called in this run, not counting the latest reply. */
+export function callsThisRun(messages: BaseMessage[]): Map<string, number> {
+  const seen = new Map<string, number>();
+  const run = sinceRunStart(messages).slice(0, -1);
+  for (const m of run) {
+    if (!(m instanceof AIMessage || m.getType?.() === "ai")) continue;
+    for (const c of (m as AIMessage).tool_calls ?? []) {
+      const k = signature(c.name, c.args);
+      seen.set(k, (seen.get(k) ?? 0) + 1);
+    }
+  }
+  return seen;
+}
+
+/** Tool results at the end of this run that failed, in a row. */
+export function trailingFailures(messages: BaseMessage[]): number {
+  let n = 0;
+  for (const m of [...sinceRunStart(messages)].reverse()) {
+    if (!(m instanceof ToolMessage || m.getType?.() === "tool")) continue;
+    if (String(m.content).startsWith("The tool failed")) n++;
+    else break;
+  }
+  return n;
 }

@@ -398,6 +398,7 @@ export class Runner {
           if (a.kind) patch.kind = a.kind;
           if (a.order_ref) patch.orderRef = a.order_ref;
           if (a.amount) patch.amount = a.amount;
+          if (a.goal) patch.goal = a.goal.trim();
           if (a.stage !== undefined) patch.stage = a.stage;
           if (a.next_check_in_hours) patch.nextCheckAt = new Date(Date.now() + a.next_check_in_hours * 3600_000).toISOString();
           if (a.resolved) patch.status = "resolved";
@@ -408,13 +409,14 @@ export class Runner {
         {
           name: "case_update",
           description:
-            "Set this case's title (short, e.g. 'Samsung TV warranty claim'), brand, kind, order number, amount (with ₹), escalation stage (0 support, 1 grievance officer, 2 public post, 3 consumer helpline, 4 e-Daakhil), when to check again, or mark it resolved once the user confirms.",
+            "Set this case's title (short, e.g. 'Samsung TV warranty claim'), brand, kind, order number, amount (with ₹), goal (what done means, e.g. 'Full refund of ₹27,990' or 'Technician visit this week'; update it whenever it changes), escalation stage (0 support, 1 grievance officer, 2 public post, 3 consumer helpline, 4 e-Daakhil), when to check again, or mark it resolved once the user confirms.",
           schema: z.object({
             title: z.string().max(60).optional(),
             brand: z.string().max(60).optional(),
             kind: z.enum(["Warranty", "Refund", "Cancellation", "Replacement", "Other"]).optional(),
             order_ref: z.string().max(60).optional(),
             amount: z.string().max(30).optional(),
+            goal: z.string().max(80).optional(),
             stage: z.number().int().min(0).max(4).optional(),
             next_check_in_hours: z.number().min(1).max(24 * 30).optional(),
             resolved: z.boolean().optional(),
@@ -709,12 +711,34 @@ export class Runner {
     if (!approved && note) this.store.push(caseId, { type: "user", text: note, fileIds: [] });
     const changed = edited?.trim() && edited.trim() !== (row.plan ?? "").trim() ? edited.trim() : undefined;
     this.store.updateRow(caseId, rowId, { status: approved ? "approved" : "changes", ...(changed ? { plan: changed } : {}), ...(note ? { note } : {}) } as Partial<ThreadRow>);
+    // The person edited the goal in the plan: that's the case's goal now.
+    const goal = approved && changed ? goalOf(changed) : undefined;
+    if (goal) {
+      this.store.patchCase(caseId, { goal });
+      this.emit({ type: "state" });
+    }
     this.enqueue(caseId, { resume: { approved, args: { ...(changed ? { plan: changed } : {}), ...(note ? { note } : {}) } } });
   }
 
   handBack(caseId: string, rowId: string) {
     this.store.updateRow(caseId, rowId, { status: "done" } as Partial<ThreadRow>);
     this.enqueue(caseId, { resume: { handedBack: true } });
+  }
+
+  /**
+   * Books the next chase for an open case that has nothing else lined up. Skipped when it's resolved,
+   * paused, waiting on the user (a question, approval, handoff or "yours" step) or on hold.
+   */
+  private keepChasing(caseId: string) {
+    const c = this.store.case(caseId);
+    if (!c || c.status === "resolved" || c.status === "needs_you" || c.paused || c.nextCheckAt) return;
+    const thread = this.store.thread(caseId);
+    const plan = lastApprovedPlan(thread);
+    if (plan?.held || plan?.progress?.includes("yours")) return;
+    // Only once there's something to chase: a goal, or a plan the user approved.
+    if (!c.goal && !plan) return;
+    this.store.patchCase(caseId, { nextCheckAt: new Date(Date.now() + CHASE_HOURS * 3600_000).toISOString() });
+    this.emit({ type: "state" });
   }
 
   /** Periodic wake-up: cases whose next check is due run again. */
@@ -736,7 +760,11 @@ export class Runner {
       }
       if (c.status === "waiting" && c.nextCheckAt && c.nextCheckAt <= now && !this.running.has(c.id)) {
         this.store.patchCase(c.id, { nextCheckAt: undefined });
-        void this.run(c.id, { message: "Scheduled check: see if the brand has replied, then continue the active plan from its first unfinished step." });
+        void this.run(c.id, {
+          message: c.goal
+            ? `Scheduled check, chasing the goal: ${c.goal}. See if the brand has replied. If the goal is met, tell the user and ask them to confirm it's resolved. If not, take the next step toward it: continue the plan from its first unfinished step, follow up, switch channel or escalate if this route has stalled.`
+            : "Scheduled check: see if the brand has replied, then continue the active plan from its first unfinished step.",
+        });
       }
     }
   }
@@ -852,6 +880,9 @@ export class Runner {
         this.store.push(caseId, { type: "connect", toolkit: p.toolkit, reason: p.reason, status: "pending" });
       } else if (p?.type === "plan") {
         this.store.push(caseId, { type: "plan", title: p.title, plan: p.plan, steps: p.steps, progress: p.steps.map(() => "todo" as const), status: "pending" });
+        // The plan's Goal becomes the case's goal, so it follows every new plan.
+        const goal = goalOf(p.plan);
+        if (goal) this.store.patchCase(caseId, { goal });
       }
 
       // The run used all its steps mid-task: carry on in a fresh run instead of telling the user
@@ -883,6 +914,9 @@ export class Runner {
           if (tries <= 1) this.store.patchCase(caseId, { nextCheckAt: new Date(Date.now() + 2 * 60_000).toISOString() });
         } else this.stalls.delete(caseId);
       }
+      // Chase the goal: an open case never goes quiet. Nothing pending from the user, not on hold
+      // and no check-in booked: come back to it, so it keeps moving until the goal is met.
+      if (!p && !followUp) this.keepChasing(caseId);
       // A finished step (not waiting on the user): learn from it, in the background.
       if (!p && this.store.settings().memoryAuto) void this.learn(caseId, model, msgs);
     } catch (e) {
@@ -1030,6 +1064,23 @@ function friendlyError(msg: string) {
 }
 
 type PlanRow = Extract<ThreadRow, { type: "plan" }>;
+
+/** How long an open case waits before Reco chases it again, when nothing else is booked. */
+const CHASE_HOURS = Math.max(Number(process.env.RECO_CHASE_HOURS) || 24, Number(process.env.RECO_FREE_CHECK_HOURS) || 6);
+
+/** The first line under a plan's "Goal" heading ("## Goal", "**Goal:**", "Goal: …"), tidied to fit a card. */
+export function goalOf(plan: string): string | undefined {
+  const m =
+    plan.match(/^#{1,4}\s*Goal\s*:?\s*\n+\s*(?:[-*]\s*)?(.+)$/im) ??
+    plan.match(/^\s*(?:\*\*)?Goal(?:\*\*)?\s*:\s*(?:\*\*)?\s*(.+)$/im);
+  const line = m?.[1]
+    ?.replace(/\*\*|__|`/g, "")
+    .replace(/\[(\d+)\]/g, "")
+    .trim()
+    .replace(/[.。]$/, "");
+  if (!line) return undefined;
+  return line.length > 80 ? `${line.slice(0, 79).replace(/\s+\S*$/, "")}…` : line;
+}
 const lastApprovedPlan = (thread: ThreadRow[]) => [...thread].reverse().find((r): r is PlanRow => r.type === "plan" && r.status === "approved");
 
 /** Steps of the approved plan not yet done or skipped, or null with no approved plan. */

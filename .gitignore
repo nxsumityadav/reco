@@ -9,3 +9,6 @@ target
 *.log
 .claude/worktrees/
 *.tsbuildinfo
+
+# Local runner data (dev)
+apps/runner/.data/
