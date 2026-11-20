@@ -354,7 +354,7 @@ export function Composer({
         </div>
       ) : (
       <div className="flex min-w-0 items-center gap-1 px-2.5 pb-2.5">
-        <input ref={picker} type="file" multiple hidden accept=".pdf,image/*,.txt,.eml" onChange={(e) => e.target.files && setFiles((f) => [...f, ...Array.from(e.target.files!)])} />
+        <input ref={picker} type="file" multiple hidden accept=".pdf,image/*,.heic,.heif,.doc,.docx,.rtf,.odt,.txt,.md,.csv,.html,.eml" onChange={(e) => e.target.files && setFiles((f) => [...f, ...Array.from(e.target.files!)])} />
         <Tooltip>
           <TooltipTrigger asChild>
             <Button variant="ghost" size="icon-sm" className="text-muted-foreground" aria-label="Attach files" onClick={() => picker.current?.click()}>

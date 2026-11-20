@@ -3,7 +3,7 @@ import { createReadStream, existsSync, readFileSync, statSync } from "node:fs";
 import { Hono } from "hono";
 import { cors } from "hono/cors";
 import { streamSSE } from "hono/streaming";
-import { extract } from "./extract";
+import { readFile } from "./understand";
 import type { Runner } from "./runs";
 import { seedMemory } from "./onboarding";
 import type { Settings, Store } from "./store";
@@ -133,8 +133,10 @@ export function createServer(opts: { store: Store; runner: () => Runner; token: 
       const blocked = uploadBlocked(v.size, store.files(caseId).length + out.length, store.files().reduce((n, f) => n + f.size, 0));
       if (blocked) return c.json({ error: blocked, limit: true }, 413);
       const bytes = Buffer.from(await v.arrayBuffer());
-      const { kind, text } = await extract(v.name, bytes);
+      const { kind, text, needsVision } = await readFile(v.name, bytes);
       const { text: _t, ...row } = store.addFile(caseId, v.name, bytes, { kind, origin: "you", text });
+      // Photos (and poor scans) are described by the person's own vision model, in the background.
+      if (needsVision) opts.runner().see(row.id);
       out.push(row);
     }
     if (caseId !== "inbox") listeners.forEach((l) => l({ type: "case", caseId }));

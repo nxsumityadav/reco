@@ -255,6 +255,14 @@ export class Store {
     writeFileSync(this.p("memory/MEMORY.md"), "# Memory\n\nWhat Reco has learned about you and the brands you deal with.\n");
   }
 
+  /** Replace a file's text for the model (after OCR or a vision description). */
+  setFileText(fileId: string, text: string) {
+    this.write(
+      "files.json",
+      this.read<FileRow[]>("files.json", []).map((f) => (f.id === fileId ? { ...f, text } : f)),
+    );
+  }
+
   /** Mark a file as mirrored to file storage under `remote`. */
   markSynced(fileId: string, remote: string) {
     this.write(

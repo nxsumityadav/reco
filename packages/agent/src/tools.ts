@@ -138,7 +138,11 @@ export function builtInTools(s: RunScope): GuardedTool[] {
       tool: tool(
         async () => {
           const files = await services.files.list(caseId);
-          return files.map((f) => `### ${f.name} [file_id: ${f.id}] (${f.origin === "you" ? "from the user" : "made by Reco"})\n${f.text}`).join("\n\n") || "No files.";
+          return (
+            files
+              .map((f) => `### ${f.name} [file_id: ${f.id}] (${f.origin === "you" ? "from the user" : "made by Reco"})${f.path ? `\nTo attach to an email: ${f.path}` : ""}\n${f.text}`)
+              .join("\n\n") || "No files."
+          );
         },
         { name: "case_files", description: "Read the text of every file attached to or produced in this case.", schema: z.object({}) },
       ),
@@ -429,10 +433,19 @@ export const COMPOSIO_ACTIONS: Record<string, { effect: Effect; to?: string }> =
   REDDIT_CREATE_REDDIT_POST: { effect: "public_post" },
 };
 
-export async function composioTools(apiKey: string, userId: string): Promise<GuardedTool[]> {
+/**
+ * `filesDir`: the only folder email attachments may come from (Reco's own case files). With it,
+ * Composio takes a local path in file fields such as Gmail's `attachment` and uploads it at send
+ * time; any other path on the Mac is refused by Composio's allowlist.
+ */
+export async function composioTools(apiKey: string, userId: string, filesDir?: string): Promise<GuardedTool[]> {
   const { Composio } = await import("@composio/core");
   const { LangchainProvider } = await import("@composio/langchain");
-  const composio = new Composio({ apiKey, provider: new LangchainProvider() });
+  const composio = new Composio({
+    apiKey,
+    provider: new LangchainProvider(),
+    ...(filesDir ? { dangerouslyAllowAutoUploadDownloadFiles: true, fileUploadDirs: [filesDir] } : {}),
+  });
   const loaded = (await composio.tools.get(userId, { tools: Object.keys(COMPOSIO_ACTIONS) })) as unknown as StructuredToolInterface[];
 
   return loaded.map((t) => {

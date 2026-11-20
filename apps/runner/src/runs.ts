@@ -27,6 +27,7 @@ import { z } from "zod";
 import { findAgentBrowser, localBrowser, refreshShot, typeIntoFocused } from "./browser";
 import { seedMemory } from "./onboarding";
 import { readUrl } from "./reader";
+import { NO_VISION, readFile, VISION_ORDER, VISION_PROMPT, visionJpeg } from "./understand";
 import { LIMITS } from "./limits";
 import { FileSync, parseStorage, type StorageConfig } from "./storage";
 import { FileSaver } from "./saver";
@@ -285,7 +286,10 @@ export class Runner {
         sentToday: async (id) => s.sentToday(id),
       },
       files: {
-        list: async (id) => s.files(id).map((f) => ({ id: f.id, name: f.name, origin: f.origin, text: f.text, path: s.p(f.path) })),
+        list: async (id) => {
+          await this.filesReady(id);
+          return s.files(id).map((f) => ({ id: f.id, name: f.name, origin: f.origin, text: f.text, path: s.p(f.path) }));
+        },
       },
       artifacts: {
         create: async (id, a) => {
@@ -425,7 +429,7 @@ export class Runner {
     const list = [...builtInTools(scope), this.caseTool(caseId), this.planStepTool(caseId), this.planHoldTool(caseId)];
     if (this.secrets.services.composio) {
       try {
-        this.composio ??= await composioTools(this.secrets.services.composio, LOCAL_USER);
+        this.composio ??= await composioTools(this.secrets.services.composio, LOCAL_USER, this.store.p("files"));
         list.push(...this.composio);
       } catch (e) {
         this.store.push(caseId, { type: "notice", tone: "error", text: `Couldn't load your apps from Composio: ${(e as Error).message}` });
@@ -506,6 +510,66 @@ export class Runner {
       { name: original.name, description: original.description, schema: (original as StructuredToolInterface).schema as z.ZodObject<z.ZodRawShape> },
     );
     return { ...g, tool: wrapped };
+  }
+
+  // Photos being described right now, by file id.
+  private seeing = new Map<string, Promise<void>>();
+
+  /** Has a vision-capable model the person already uses describe a photo (or a poor scan). */
+  see(fileId: string): Promise<void> {
+    const running = this.seeing.get(fileId);
+    if (running) return running;
+    const p = this.describe(fileId)
+      .catch(() => {})
+      .finally(() => this.seeing.delete(fileId));
+    this.seeing.set(fileId, p);
+    return p;
+  }
+
+  private async describe(fileId: string) {
+    const f = this.store.file(fileId);
+    if (!f) return;
+    const img = await visionJpeg(readFileSync(this.store.p(f.path)), f.name);
+    if (!img) return;
+    const rank = (p: string) => (VISION_ORDER.includes(p) ? VISION_ORDER.indexOf(p) : VISION_ORDER.length);
+    const candidates = this.secrets.models.filter((m) => !NO_VISION.has(m.provider)).sort((a, b) => rank(a.provider) - rank(b.provider));
+    const url = `data:${img.mime};base64,${img.data.toString("base64")}`;
+    for (const m of candidates) {
+      try {
+        const reply = await createModel(m).invoke(
+          [new HumanMessage({ content: [{ type: "text", text: VISION_PROMPT }, { type: "image_url", image_url: { url } }] })],
+          { signal: AbortSignal.timeout(60_000) },
+        );
+        const text = textOf(reply).trim();
+        // A text-only model may answer without looking; don't keep that.
+        if (text.length < 40 || /\b(can(no|')t|unable to|don't have the ability to) (see|view|process|access) (the |this |any )?(image|picture|photo)/i.test(text)) continue;
+        const latest = this.store.file(fileId);
+        if (!latest) return;
+        const base = latest.text.replace(/\n\nWhat the image shows[\s\S]*$/, "");
+        this.store.setFileText(fileId, `${base}\n\nWhat the image shows (described by ${m.label ?? m.provider}, ${m.model}):\n${text}`);
+        this.emit({ type: "case", caseId: latest.caseId });
+        return;
+      } catch {
+        // This model can't take images (or failed): try the next one.
+      }
+    }
+  }
+
+  /** Before the agent reads a case's files: finish describing photos, and re-read files from older versions. */
+  private async filesReady(caseId: string) {
+    const files = this.store.files(caseId).filter((f) => f.origin === "you");
+    for (const f of files) {
+      if (!/^\((Image: |No text found in this PDF|Couldn't read this PDF)/.test(f.text)) continue;
+      try {
+        const r = await readFile(f.name, readFileSync(this.store.p(f.path)));
+        this.store.setFileText(f.id, r.text);
+        if (r.needsVision) void this.see(f.id);
+      } catch {
+        /* keep the old text */
+      }
+    }
+    const pending = files.map((f) => this.seeing.get(f.id)).filter((p): p is Promise<void> => !!p);
+    if (pending.length) await Promise.race([Promise.all(pending), new Promise((r) => setTimeout(r, 45_000))]);
   }
 
   /** The case's model: "provider/model" (any model of a saved provider), "provider", or the default. */

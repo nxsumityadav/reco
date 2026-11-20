@@ -57,6 +57,7 @@
     "createUpdaterArtifacts": true,
     "resources": {
       "../../runner/dist/runner.mjs": "runner.mjs",
+      "../../runner/dist/reco-ocr": "reco-ocr",
       "../../../packages/agent/skills/": "skills/"
     },
     "macOS": {

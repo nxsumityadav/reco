@@ -6,7 +6,8 @@
   "description": "Runs Reco's agent locally on the user's Mac. Started by the desktop app.",
   "scripts": {
     "dev": "RECO_TOKEN=dev RECO_PORT=8788 RECO_DATA_DIR=./.data tsx watch src/main.ts",
-    "build": "esbuild src/main.ts --bundle --platform=node --format=esm --target=node20 --outfile=dist/runner.mjs --banner:js=\"import{createRequire}from'module';const require=createRequire(import.meta.url);\"",
+    "build": "esbuild src/main.ts --bundle --platform=node --format=esm --target=node20 --outfile=dist/runner.mjs --banner:js=\"import{createRequire}from'module';const require=createRequire(import.meta.url);\" && pnpm build:ocr",
+    "build:ocr": "if [ \"$(uname)\" = Darwin ]; then swiftc -O -target arm64-apple-macos13 ocr/main.swift -o dist/reco-ocr; fi",
     "typecheck": "tsc --noEmit",
     "test": "tsx --test src/*.test.ts"
   },
@@ -24,6 +25,7 @@
     "@reco/agent": "workspace:*",
     "aws4fetch": "1.0.20",
     "hono": "^4.13.19",
+    "mammoth": "1.11.0",
     "unpdf": "^2.2.1",
     "zod": "^4.6.7"
   }
