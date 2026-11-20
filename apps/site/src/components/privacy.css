@@ -1,0 +1,122 @@
+/* Privacy and security: a dark panel that scales up as it scrolls in, the
+   brand sky glowing through it, and the vault shown working. */
+
+.pv-glow {
+  position: absolute;
+  inset: 0;
+  opacity: 0.75;
+  background:
+    radial-gradient(40% 45% at 50% -8%, rgb(255 214 180 / 0.32), transparent 70%),
+    radial-gradient(40% 55% at -6% 40%, rgb(110 210 235 / 0.28), transparent 70%),
+    radial-gradient(50% 60% at 106% 100%, rgb(120 100 255 / 0.55), transparent 70%);
+  filter: blur(10px);
+}
+
+/* The vault: what the AI sees, then what the brand receives */
+.pv-vault {
+  position: relative;
+  padding: 32px;
+  border-radius: 30px;
+  background: linear-gradient(180deg, rgb(255 255 255 / 0.09), rgb(255 255 255 / 0.04));
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.09), 0 30px 60px -30px rgb(0 0 0 / 0.6);
+  backdrop-filter: blur(12px);
+}
+@media (min-width: 640px) {
+  .pv-vault { padding: 40px; }
+}
+
+.pv-switch {
+  position: relative;
+  display: inline-grid;
+  grid-auto-flow: column;
+  grid-auto-columns: 1fr;
+  padding: 4px;
+  border-radius: 999px;
+  background: rgb(255 255 255 / 0.07);
+  font-size: 13px;
+  font-weight: 500;
+}
+.pv-tab {
+  position: relative;
+  z-index: 1;
+  padding: 7px 14px;
+  text-align: center;
+  white-space: nowrap;
+  transition: color 0.4s ease;
+}
+.pv-tab--ai { color: #16141c; }
+.pv-tab--brand { color: rgb(255 255 255 / 0.6); }
+.pv-thumb {
+  position: absolute;
+  top: 4px;
+  bottom: 4px;
+  left: 4px;
+  width: calc(50% - 4px);
+  border-radius: 999px;
+  background: #fff;
+}
+
+.pv-secret {
+  display: inline-grid;
+  vertical-align: baseline;
+}
+.pv-secret > span {
+  grid-area: 1 / 1;
+  padding: 1px 10px;
+  border-radius: 8px;
+  white-space: nowrap;
+  line-height: 1.6;
+}
+.pv-token {
+  background: rgb(150 135 255 / 0.22);
+  color: #c9c1ff;
+  font-size: 0.86em;
+  font-weight: 500;
+}
+.pv-value {
+  opacity: 0;
+  background: rgb(110 210 150 / 0.16);
+  color: #b4ecc6;
+  font-weight: 500;
+}
+
+/* Loop: AI view, then the brand's view, then back */
+[data-play] .pv-thumb { animation: pv-thumb 8s cubic-bezier(.65, 0, .35, 1) infinite; }
+[data-play] .pv-tab--ai { animation: pv-ai 8s ease infinite; }
+[data-play] .pv-tab--brand { animation: pv-brand 8s ease infinite; }
+[data-play] .pv-token { animation: pv-out 8s ease infinite; }
+[data-play] .pv-value { animation: pv-in 8s ease infinite; }
+@keyframes pv-thumb { 0%, 42% { transform: none; } 50%, 92% { transform: translateX(100%); } 100% { transform: none; } }
+@keyframes pv-ai { 0%, 42% { color: #16141c; } 50%, 92% { color: rgb(255 255 255 / 0.6); } 100% { color: #16141c; } }
+@keyframes pv-brand { 0%, 42% { color: rgb(255 255 255 / 0.6); } 50%, 92% { color: #16141c; } 100% { color: rgb(255 255 255 / 0.6); } }
+@keyframes pv-out { 0%, 44% { opacity: 1; filter: none; } 52%, 90% { opacity: 0; filter: blur(4px); } 98%, 100% { opacity: 1; filter: none; } }
+@keyframes pv-in { 0%, 46% { opacity: 0; filter: blur(4px); } 54%, 90% { opacity: 1; filter: none; } 98%, 100% { opacity: 0; filter: blur(4px); } }
+
+/* Scroll-driven: the panel grows into place, the points rise in turn */
+@supports (animation-timeline: view()) {
+  @media (prefers-reduced-motion: no-preference) {
+    .pv-panel {
+      animation: pv-grow linear both;
+      animation-timeline: view();
+      animation-range: entry 0% cover 40%;
+    }
+    .pv-point,
+    .pv-vault {
+      animation: pv-rise linear both;
+      animation-timeline: view();
+      animation-range: entry calc(10% + var(--i, 1) * 6%) cover calc(30% + var(--i, 1) * 5%);
+    }
+  }
+}
+@keyframes pv-grow {
+  from { transform: scale(0.9); border-radius: 64px; filter: brightness(1.25); }
+  to { transform: none; border-radius: 40px; filter: none; }
+}
+@keyframes pv-rise {
+  from { opacity: 0; transform: translateY(40px) scale(0.97); }
+  to { opacity: 1; transform: none; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  [data-play] .pv-thumb, [data-play] .pv-tab, [data-play] .pv-token, [data-play] .pv-value { animation: none !important; }
+}

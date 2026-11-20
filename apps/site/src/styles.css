@@ -1,0 +1,275 @@
+@import "tailwindcss";
+@import "@fontsource-variable/inter";
+@import "@fontsource-variable/source-serif-4/opsz.css";
+
+@theme {
+  --font-sans: "Inter Variable", ui-sans-serif, system-ui, sans-serif;
+  --font-serif: "Source Serif 4 Variable", ui-serif, Georgia, serif;
+
+  /* Reco: warm paper neutrals, indigo from the logo as the one accent */
+  --color-paper: #f8f6f2;
+  --color-sand: #f0ede7;
+  --color-sand-2: #e8e4dc;
+  --color-ink: #1f1d1a;
+  --color-ink-soft: #4a463f;
+  --color-muted: #7d776e;
+  --color-faint: #a9a399;
+  --color-accent: #5048e5;
+  --color-accent-deep: #4038c9;
+  --color-ok: #2f8a55;
+  --color-ok-soft: #e4f3ea;
+  --color-bad: #c2412d;
+
+  --animate-marquee: marquee var(--marquee-duration, 60s) linear infinite;
+  --animate-drift: drift 22s ease-in-out infinite alternate;
+}
+
+@keyframes marquee {
+  to { transform: translateX(-50%); }
+}
+@keyframes fade-up {
+  from { opacity: 0; transform: translateY(12px); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes drift {
+  0% { transform: translate3d(-2%, 0, 0) scale(1); }
+  100% { transform: translate3d(3%, -3%, 0) scale(1.08); }
+}
+
+@layer base {
+  :root { interpolate-size: allow-keywords; }
+  html {
+    font-family: var(--font-sans);
+    font-feature-settings: "cv11", "ss01";
+    -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
+    scroll-behavior: smooth;
+    scroll-padding-top: 96px;
+  }
+  body {
+    background: var(--color-paper);
+    color: var(--color-ink);
+  }
+  /* Paper grain over everything, the way printed stock looks */
+  body::after {
+    content: "";
+    position: fixed;
+    inset: 0;
+    z-index: 60;
+    pointer-events: none;
+    opacity: 0.28;
+    mix-blend-mode: multiply;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='220' height='220'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='3' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 .45 0 0 0 0 .42 0 0 0 0 .38 0 0 0 .55 0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+  }
+  ::selection {
+    background: rgb(80 72 229 / 0.18);
+  }
+  :focus-visible {
+    outline: 2px solid rgb(80 72 229 / 0.55);
+    outline-offset: 2px;
+  }
+  .font-serif {
+    font-optical-sizing: auto;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    html { scroll-behavior: auto; }
+    *, *::before, *::after { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; }
+  }
+}
+
+@layer components {
+  /* The brand sky: warm light from the top, cyan from the left, violet and
+     indigo pooling bottom-right, as the app icon is lit. Pale, painterly, and
+     fading into the paper at its foot. Used behind every hero and CTA. */
+  .sky {
+    position: absolute;
+    inset: 0;
+    overflow: hidden;
+    pointer-events: none;
+    background: linear-gradient(180deg, #f3effd 0%, #f6f1f4 45%, var(--color-paper) 100%);
+  }
+  .sky::before {
+    content: "";
+    position: absolute;
+    inset: -10%;
+    background:
+      radial-gradient(38% 46% at 66% 4%, rgb(255 222 192 / 0.95), transparent 72%),
+      radial-gradient(34% 52% at 4% 34%, rgb(176 226 242 / 0.95), transparent 72%),
+      radial-gradient(42% 52% at 98% 62%, rgb(184 168 255 / 0.85), transparent 72%),
+      radial-gradient(30% 36% at 78% 92%, rgb(136 118 248 / 0.45), transparent 72%),
+      radial-gradient(36% 40% at 24% 80%, rgb(214 204 255 / 0.55), transparent 72%);
+    filter: blur(24px);
+    animation: var(--animate-drift);
+  }
+  .sky::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    background: linear-gradient(180deg, transparent 45%, rgb(248 246 242 / 0.85) 80%, var(--color-paper) 94%);
+  }
+  .sky[data-solid]::after {
+    background: none;
+  }
+
+  /* Pill buttons with a little depth, like pressed paper */
+  .btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.5rem;
+    height: 3rem;
+    padding: 0 1.625rem;
+    border-radius: 1rem;
+    font-size: 1rem;
+    font-weight: 500;
+    letter-spacing: -0.005em;
+    white-space: nowrap;
+    transition: transform 0.15s ease, box-shadow 0.2s ease, background 0.2s ease, opacity 0.2s ease;
+  }
+  .btn:active { transform: translateY(1px) scale(0.99); }
+  .btn:disabled { opacity: 0.7; }
+  .btn-sm { height: 2.5rem; padding: 0 1.125rem; border-radius: 0.875rem; font-size: 0.9375rem; }
+  .btn-dark {
+    color: #fff;
+    background: linear-gradient(180deg, #45423e 0%, #24221f 100%);
+    box-shadow:
+      inset 0 1px 0 rgb(255 255 255 / 0.16),
+      inset 0 -1px 0 rgb(0 0 0 / 0.3),
+      0 1px 2px rgb(20 18 15 / 0.24),
+      0 6px 16px -6px rgb(20 18 15 / 0.35);
+  }
+  .btn-dark:hover { background: linear-gradient(180deg, #514e49 0%, #2c2a26 100%); }
+  .btn-light {
+    color: var(--color-ink);
+    background: linear-gradient(180deg, #ffffff 0%, #efedea 100%);
+    box-shadow:
+      inset 0 1px 0 #fff,
+      0 0 0 1px rgb(31 29 26 / 0.07),
+      0 1px 2px rgb(31 29 26 / 0.08),
+      0 6px 16px -8px rgb(31 29 26 / 0.18);
+  }
+  .btn-light:hover { background: linear-gradient(180deg, #ffffff 0%, #f6f4f1 100%); }
+
+  .pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.625rem;
+    height: 2.25rem;
+    padding: 0 0.875rem 0 0.375rem;
+    border-radius: 999px;
+    background: rgb(255 255 255 / 0.55);
+    box-shadow: 0 0 0 1px rgb(31 29 26 / 0.06);
+    backdrop-filter: blur(8px);
+    font-size: 0.875rem;
+    color: var(--color-ink-soft);
+  }
+  .pill-tag {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.375rem;
+    height: 1.5rem;
+    padding: 0 0.625rem;
+    border-radius: 999px;
+    background: #fff;
+    box-shadow: 0 0 0 1px rgb(31 29 26 / 0.08);
+    color: var(--color-ink);
+    font-weight: 500;
+    font-size: 0.8125rem;
+  }
+
+  /* Soft glass field for the email input: no shadow, a hairline at rest */
+  .field {
+    height: 3rem;
+    width: 100%;
+    min-width: 0;
+    padding: 0 1.125rem;
+    border-radius: 1rem;
+    background: rgb(255 255 255 / 0.7);
+    box-shadow: inset 0 0 0 1px rgb(31 29 26 / 0.08);
+    font-size: 1rem;
+    color: var(--color-ink);
+    outline: none;
+    transition: box-shadow 0.2s ease, background 0.2s ease;
+  }
+  .field::placeholder { color: var(--color-faint); }
+  .field:focus { background: #fff; box-shadow: inset 0 0 0 1.5px rgb(80 72 229 / 0.5); }
+
+  .eyebrow {
+    font-size: 0.875rem;
+    font-weight: 500;
+    color: var(--color-muted);
+  }
+
+  .display {
+    font-family: var(--font-serif);
+    font-optical-sizing: auto;
+    font-weight: 600;
+    letter-spacing: -0.028em;
+    line-height: 1.02;
+    text-wrap: balance;
+  }
+  .heading {
+    font-family: var(--font-serif);
+    font-optical-sizing: auto;
+    font-weight: 600;
+    letter-spacing: -0.022em;
+    line-height: 1.08;
+    text-wrap: balance;
+  }
+
+  /* FAQ: one soft card per question, no rules between them; opens smoothly */
+  .faq {
+    border-radius: 1.375rem;
+    background: rgb(255 255 255 / 0.55);
+    box-shadow: 0 0 0 1px rgb(31 29 26 / 0.05);
+    transition: background 0.3s ease, box-shadow 0.3s ease;
+  }
+  .faq:hover { background: rgb(255 255 255 / 0.85); }
+  .faq[open] { background: #fff; box-shadow: 0 0 0 1px rgb(31 29 26 / 0.05), 0 18px 40px -24px rgb(60 50 120 / 0.25); }
+  .faq::details-content {
+    block-size: 0;
+    overflow: hidden;
+    opacity: 0;
+    transition: block-size 0.45s cubic-bezier(.22, 1, .36, 1), opacity 0.35s ease, content-visibility 0.45s allow-discrete;
+  }
+  .faq[open]::details-content { block-size: auto; opacity: 1; }
+  .faq summary {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 1.5rem;
+    padding: 1.125rem 1.25rem 1.125rem 1.5rem;
+    cursor: pointer;
+    list-style: none;
+  }
+  .faq summary::-webkit-details-marker { display: none; }
+  .faq .faq-icon { background: var(--color-sand); transition: transform 0.4s cubic-bezier(.22, 1, .36, 1), background 0.3s ease; }
+  .faq[open] .faq-icon { transform: rotate(45deg); background: var(--color-ink); }
+  .faq[open] .faq-icon svg { color: #fff; }
+  .faq p { padding: 0 4.5rem 1.375rem 1.5rem; color: var(--color-ink-soft); line-height: 1.7; }
+
+  .marquee-mask {
+    mask-image: linear-gradient(90deg, transparent, #000 12%, #000 88%, transparent);
+  }
+}
+
+/* Long-form text on the legal pages */
+.prose-reco :where(h2) {
+  margin: 2.75rem 0 0.75rem;
+  font-family: var(--font-serif);
+  font-size: 1.5rem;
+  font-weight: 600;
+  letter-spacing: -0.015em;
+}
+.prose-reco :where(p, li) { color: var(--color-ink-soft); line-height: 1.75; }
+.prose-reco :where(p + p, p + ul, ul + p) { margin-top: 0.875rem; }
+.prose-reco :where(ul) { margin-top: 0.75rem; padding-left: 1.25rem; list-style: disc; display: grid; gap: 0.5rem; }
+.prose-reco :where(a) { color: var(--color-accent); text-underline-offset: 3px; }
+.prose-reco :where(a):hover { text-decoration: underline; }
+.prose-reco :where(strong) { color: var(--color-ink); font-weight: 600; }
+
+/* The use-case hero card: rows arrive in order once it's on screen */
+[data-play] .cc-1 { animation: fade-up 0.6s 0.15s cubic-bezier(.22, 1, .36, 1) both; }
+[data-play] .cc-2 { animation: fade-up 0.6s 0.75s cubic-bezier(.22, 1, .36, 1) both; }
+[data-play] .cc-3 { animation: fade-up 0.4s 1.5s cubic-bezier(.22, 1, .36, 1) both; }
+[data-play] .cc-4 { animation: fade-up 0.6s 2.1s cubic-bezier(.22, 1, .36, 1) both; }
