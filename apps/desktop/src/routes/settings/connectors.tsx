@@ -5,6 +5,7 @@ import { Icon, type IconData } from "@/components/icon";
 import { BrandLogo } from "@/components/reco";
 import { Segmented } from "@/components/segmented";
 import { Button } from "@/components/ui/button";
+import { Switch } from "@/components/ui/switch";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { SecretInput } from "@/components/key-field";
 import { appConnectors, browserProviders, searchProviders, type KeyedService } from "@/data/connectors";
@@ -320,42 +321,27 @@ export function KeyDialog({
 
 /**
  * Reco Cloud uses Reco's own Composio, Steel browser and search keys, free within daily limits.
- * Those keys live on Reco's servers, so Cloud needs a Reco account; until sign-in ships, your own
- * keys below are what Reco uses.
+ * Off: your own keys below. Reco's keys live on its servers, so Cloud works once sign-in ships.
  */
 function KeysMode() {
   const { api, state, refresh } = useRunner();
-  const mode = state?.settings.keysMode ?? "cloud";
-  const signedIn = false; // Supabase sign-in comes next
+  const cloud = (state?.settings.keysMode ?? "cloud") === "cloud";
   return (
-    <div className="mb-8 rounded-2xl bg-secondary/50 p-4">
-      <div className="flex flex-wrap items-center gap-3">
-        <div className="min-w-0 flex-1">
-          <div className="text-[14px] font-medium">Where your connectors come from</div>
-          <div className="mt-0.5 text-[13px] text-muted-foreground">
-            {mode === "cloud"
-              ? "Reco's own Gmail, browser and search connections, free within daily limits."
-              : "Your own keys below. Nothing goes through Reco's servers."}
-          </div>
+    <label htmlFor="reco-cloud" className="mb-8 flex cursor-pointer items-center gap-4 rounded-2xl bg-secondary/50 px-4 py-3.5">
+      <div className="min-w-0 flex-1">
+        <div className="text-[14px] font-medium">Reco Cloud</div>
+        <div className="mt-0.5 text-[13px] text-muted-foreground">
+          {cloud ? "Use Reco's connectors, free within daily limits." : "Using your own keys below."}
         </div>
-        <Segmented
-          value={mode}
-          onChange={async (v) => {
-            await api?.patchSettings({ keysMode: v });
-            await refresh();
-          }}
-          ariaLabel="Connector keys"
-          options={[
-            { value: "cloud", label: "Reco Cloud" },
-            { value: "own", label: "Your own keys" },
-          ]}
-        />
       </div>
-      {mode === "cloud" && !signedIn && (
-        <p className="mt-3 rounded-xl bg-background/70 px-3 py-2 text-[12px] text-muted-foreground">
-          Reco Cloud turns on once you sign in to a Reco account (coming soon). Until then, Reco uses your own keys below.
-        </p>
-      )}
-    </div>
+      <Switch
+        id="reco-cloud"
+        checked={cloud}
+        onCheckedChange={async (on) => {
+          await api?.patchSettings({ keysMode: on ? "cloud" : "own" });
+          await refresh();
+        }}
+      />
+    </label>
   );
 }
