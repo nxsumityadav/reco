@@ -188,3 +188,9 @@ test("/apps shows what's connected and opens sign-in for the rest", async () => 
   const signIn = buttonsOf(lastSent()).find((b) => b.url);
   assert.equal(signIn?.url, "https://connect.example/outlook", "a sign-in button that opens on the phone");
 });
+
+test("the app's 'Connect from Telegram' link opens the app list", async () => {
+  push({ message: { message_id: 16, chat: ME, text: "/start apps" } });
+  await settle();
+  assert.ok(buttonsOf(lastSent()).some((b) => b.text === "Connect Outlook"));
+});

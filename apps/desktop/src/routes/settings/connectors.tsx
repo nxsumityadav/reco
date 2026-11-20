@@ -83,6 +83,11 @@ export function ConnectorsSettings() {
 
 function AppsTab({ composioLast4, onEditKey, cloud }: { composioLast4?: string; onEditKey: () => void; cloud: boolean }) {
   const { api } = useRunner();
+  // Connecting from the phone: the person's Reco bot opens straight on its app list.
+  const [bot, setBot] = useState<string | null>(null);
+  useEffect(() => {
+    void api?.telegram().then((t) => setBot(t.configured && t.chat ? (t.bot ?? null) : null)).catch(() => setBot(null));
+  }, [api]);
   // On Reco Cloud, Reco's Composio does the connecting; no key of your own.
   const ready = cloud || !!composioLast4;
   const [conns, setConns] = useState<{ id: string; toolkit: string; status: string }[]>([]);
@@ -105,8 +110,12 @@ function AppsTab({ composioLast4, onEditKey, cloud }: { composioLast4?: string; 
     setBusy(toolkit);
     try {
       const r = await api.connectApp(toolkit);
-      if (r.redirectUrl) await openExternal(r.redirectUrl);
-      toast(`Finish signing in to ${name} in your browser`);
+      // The sign-in opens in the Mac's default browser; the button reopens it if it didn't show.
+      if (r.redirectUrl) await openExternal(r.redirectUrl).catch(() => {});
+      toast(`Finish signing in to ${name} in your browser`, {
+        duration: 20000,
+        ...(r.redirectUrl ? { action: { label: "Open sign-in", onClick: () => void openExternal(r.redirectUrl!) } } : {}),
+      });
       // Poll until the connection turns active, for up to 3 minutes.
       for (let i = 0; i < 60; i++) {
         await new Promise((res) => setTimeout(res, 3000));
@@ -174,6 +183,19 @@ function AppsTab({ composioLast4, onEditKey, cloud }: { composioLast4?: string; 
           );
         })}
       </div>
+      <p className="mt-4 text-[12.5px] text-muted-foreground">
+        {bot ? (
+          <>
+            On your phone?{" "}
+            <button type="button" className="font-medium text-primary hover:opacity-80" onClick={() => void openExternal(`https://t.me/${bot}?start=apps`)}>
+              Connect from Telegram
+            </button>
+            . The sign-in opens in your phone's browser.
+          </>
+        ) : (
+          <>Sign-in opens in your browser. Link Telegram (next tab) to connect apps from your phone too.</>
+        )}
+      </p>
     </>
   );
 }
