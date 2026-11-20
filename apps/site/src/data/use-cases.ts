@@ -164,7 +164,7 @@ export const USE_CASES: UseCase[] = [
         a: "First to the insurer's grievance officer, then IRDAI's Bima Bharosa portal, and then the Insurance Ombudsman. Reco prepares each step.",
       },
       { q: "Will Reco talk to the hospital?", a: "It can email the hospital's insurance desk for documents. Calls are still on you for now." },
-      { q: "Is my health data safe?", a: "It stays on your Mac. Only what's needed for a message goes to your chosen AI provider." },
+      { q: "Is my health data safe?", a: "Your documents are never stored on Reco's servers, and only what's needed for a message goes to the AI provider." },
     ],
   },
 

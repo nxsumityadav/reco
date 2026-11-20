@@ -4,7 +4,7 @@ import { Play } from "@/components/in-view";
 import "./privacy.css";
 
 const POINTS: { icon: IconData; title: string; body: string }[] = [
-  { icon: LaptopIcon, title: "Stays on your Mac", body: "Cases and documents never touch our servers." },
+  { icon: LaptopIcon, title: "Your files stay yours", body: "Never stored on our servers. Your own keys keep everything on your Mac." },
   { icon: UserCheck01Icon, title: "Nothing without your OK", body: "Every email, post and form waits for you." },
   { icon: Key01Icon, title: "Your keys, encrypted", body: "Bring your own AI, or use OpenCode free." },
   { icon: SourceCodeIcon, title: "Open source", body: "Read every line. Build it yourself." },

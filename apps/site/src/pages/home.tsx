@@ -32,7 +32,7 @@ export const HOME_FAQS = [
   },
   {
     q: "Is my data safe with Reco?",
-    a: "Your cases stay on your Mac. Personal details like your phone and address are kept in a local vault and hidden from the AI. Keys are encrypted, and the code is open source.",
+    a: "Your files are never stored on Reco's servers. Personal details like your phone and address are encrypted and hidden from the AI. With your own keys everything runs on your Mac, keys encrypted. The code is open source.",
   },
   {
     q: "Will Reco send anything without asking me?",
