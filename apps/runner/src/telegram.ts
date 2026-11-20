@@ -15,6 +15,8 @@ export interface TelegramRunner {
   answer(caseId: string, rowId: string, answer: string, fileIds?: string[]): unknown;
   decide(caseId: string, rowId: string, approved: boolean, args?: Record<string, unknown>): unknown;
   plan(caseId: string, rowId: string, approved: boolean, edited?: string, note?: string): unknown;
+  connect(toolkit: string): Promise<{ redirectUrl: string | null }>;
+  connections(): Promise<{ toolkit: string; status: string }[]>;
 }
 
 interface Update {
@@ -23,7 +25,35 @@ interface Update {
   callback_query?: { id: string; data?: string; message?: { message_id: number; chat: { id: number } } };
 }
 
-type Button = { text: string; callback_data: string };
+type Button = { text: string; callback_data: string } | { text: string; url: string };
+
+/** The home buttons, after pairing and on /start. */
+const HOME: Button[][] = [
+  [{ text: "My cases", callback_data: "ca" }, { text: "＋ New case", callback_data: "n" }],
+  [{ text: "Waiting for me", callback_data: "ap" }, { text: "Apps", callback_data: "apps" }],
+];
+
+/** Apps that can be connected from Telegram (Composio toolkits). */
+const APPS = [
+  { toolkit: "gmail", name: "Gmail" },
+  { toolkit: "outlook", name: "Outlook" },
+  { toolkit: "linkedin", name: "LinkedIn" },
+  { toolkit: "reddit", name: "Reddit" },
+];
+
+/** The slash menu Telegram shows when the person types "/". */
+const COMMANDS = [
+  { command: "cases", description: "Your cases: pick one to talk about" },
+  { command: "new", description: "Start a new case" },
+  { command: "approvals", description: "Everything waiting for you" },
+  { command: "apps", description: "Connect Gmail and other apps" },
+  { command: "pause", description: "Pause all agents" },
+  { command: "resume", description: "Resume all agents" },
+  { command: "help", description: "Menu" },
+];
+
+const isWaiting = (r: ThreadRow) =>
+  (r.type === "approval" || r.type === "plan" || r.type === "question" || r.type === "handoff" || r.type === "connect") && r.status === "pending";
 
 const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 const clip = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 1).trimEnd()}…` : s);
@@ -53,6 +83,9 @@ export class TelegramBridge {
   // Which case each message we sent belongs to, so a reply goes to the right case.
   private sentFor = new Map<number, string>();
   private lastCase: string | null = null;
+  // Waiting for the "what went wrong" message after /new; text sent with no case picked yet.
+  private awaitingNew = false;
+  private pendingText = "";
 
   constructor(
     private token: string,
@@ -109,6 +142,8 @@ export class TelegramBridge {
       this.error = (e as { status?: number }).status === 401 ? "The bot token was revoked. Paste a new one." : "Couldn't reach Telegram.";
       if ((e as { status?: number }).status === 401) return;
     }
+    // The "/" menu in Telegram.
+    await this.call("setMyCommands", { commands: COMMANDS }).catch(() => {});
     // Everything already in the cases counts as seen: only new things are sent.
     for (const c of this.store.cases()) for (const r of this.store.thread(c.id)) this.seen.add(r.id);
     void this.loop();
@@ -154,48 +189,182 @@ export class TelegramBridge {
       const code = this.cfg.code;
       if (code && m.chat.type === "private" && text.replace(/^\/start\s*/, "").replace(/\s/g, "") === code) {
         this.store.saveSettings({ telegram: { chatId: m.chat.id, chatName: m.chat.username ? `@${m.chat.username}` : (m.chat.first_name ?? "you") } });
-        await this.send(m.chat.id, "Connected. Reco will send its questions, approvals and updates here.\n\nReply to any message to answer that case. /cases lists your cases, /new starts one.");
+        await this.send(m.chat.id, "Connected. Reco will send its questions, approvals and updates here.\n\nTap a button below, or type / for the menu.", { buttons: HOME });
       }
       return;
     }
     if (m.chat.id !== paired) return; // someone else found the bot: ignore
 
-    const [cmd, ...rest] = text.split(/\s+/);
+    const [raw, ...rest] = text.split(/\s+/);
+    const cmd = raw.toLowerCase().replace(/@\w+$/, ""); // "/cases@reco_bot" in groups
     const arg = rest.join(" ").trim();
-    if (cmd === "/start" || cmd === "/help") {
-      return this.send(paired, "Reply to any message from Reco to answer that case.\n\n/cases: your open cases\n/new <what went wrong>: start a case\n/pause and /resume: all agents");
-    }
-    if (cmd === "/cases") {
-      const open = this.store.cases().filter((c) => c.status !== "resolved");
-      if (!open.length) return this.send(paired, "No open cases. Start one with /new and what went wrong.");
-      const lines = open.slice(0, 15).map((c, i) => `${i + 1}. ${esc(c.title)}${c.status === "needs_you" ? " · <b>needs you</b>" : ""}`);
-      return this.send(paired, lines.join("\n"), { html: true });
-    }
+    if (cmd.startsWith("/")) this.awaitingNew = false;
+    if (cmd === "/start" || cmd === "/help" || cmd === "/menu") return this.home(paired);
+    if (cmd === "/cases") return this.listCases(paired);
+    if (cmd === "/approvals") return this.listWaiting(paired);
+    if (cmd === "/apps") return this.listApps(paired);
     if (cmd === "/new") {
-      if (!arg) return this.send(paired, "Write what went wrong after /new, for example: /new Flipkart hasn't refunded my ₹2,499 return");
-      const c = this.runner().createCase(arg);
-      this.lastCase = c.id;
-      return this.send(paired, "Started. Reco will write here when it needs you.");
+      if (arg) return this.startCase(paired, arg);
+      this.awaitingNew = true;
+      return this.send(paired, "What went wrong? Send it in one message: the brand, the order and what you want.\n\nFor example: Flipkart hasn't refunded my ₹2,499 return from 3 May.", { buttons: [[{ text: "Cancel", callback_data: "x" }]] });
     }
     if (cmd === "/pause" || cmd === "/resume") {
       this.store.saveSettings({ paused: cmd === "/pause" });
-      return this.send(paired, cmd === "/pause" ? "All agents paused." : "Agents resumed.");
+      return this.send(paired, cmd === "/pause" ? "All agents paused. /resume to start them again." : "Agents resumed.");
     }
 
-    // A reply: to the case of the message replied to, else the last case Reco wrote about.
-    const caseId = (m.reply_to_message && this.sentFor.get(m.reply_to_message.message_id)) ?? this.lastCase;
-    if (!caseId || !this.store.case(caseId)) return this.send(paired, "Reply to one of Reco's messages so it knows which case this is for, or start a new one with /new.");
-    // A question waiting on the user takes the reply as its answer.
+    // The message after /new starts the case.
+    if (this.awaitingNew) {
+      this.awaitingNew = false;
+      return this.startCase(paired, text);
+    }
+
+    // Anything else goes to: the case of the message replied to, else the case picked in /cases,
+    // else the case Reco last wrote about.
+    const caseId = (m.reply_to_message && this.sentFor.get(m.reply_to_message.message_id)) ?? this.active() ?? this.lastCase;
+    if (!caseId || !this.store.case(caseId)) {
+      this.pendingText = text;
+      return this.send(paired, "Which case is this for?", { buttons: [...this.caseButtons(), [{ text: "＋ Start a new case with this", callback_data: "nt" }]] });
+    }
+    this.toCase(caseId, text);
+  }
+
+  /** Sends what the person wrote to a case: as the answer if Reco is waiting on a question. */
+  private toCase(caseId: string, text: string) {
     const waiting = this.store.thread(caseId).find((r) => r.type === "question" && r.status === "pending" && r.waiting);
     if (waiting) this.runner().answer(caseId, waiting.id, text);
     else this.runner().message(caseId, text);
     this.lastCase = caseId;
   }
 
+  private active(): string | null {
+    const id = this.cfg.activeCase;
+    return id && this.store.case(id) ? id : null;
+  }
+
+  private setActive(caseId: string) {
+    this.store.saveSettings({ telegram: { ...this.cfg, activeCase: caseId } });
+    this.lastCase = caseId;
+  }
+
+  private async startCase(chat: number, text: string) {
+    const c = this.runner().createCase(text);
+    this.setActive(c.id);
+    return this.send(chat, "Started. Reco is on it and will write here when it needs you. Anything you send now goes to this case.", { buttons: [[{ text: "My cases", callback_data: "ca" }]] });
+  }
+
+  private home(chat: number) {
+    const current = this.active();
+    return this.send(
+      chat,
+      `${current ? `Talking about: <b>${esc(clip(this.store.case(current)!.title, 60))}</b>\n\n` : ""}What would you like to do?`,
+      { html: true, buttons: HOME },
+    );
+  }
+
+  private caseButtons(): Button[][] {
+    return this.store
+      .cases()
+      .filter((c) => c.status !== "resolved")
+      .slice(0, 12)
+      .map((c) => [{ text: `${c.status === "needs_you" ? "● " : ""}${clip(c.title, 40)}`, callback_data: `c:${c.id}` }]);
+  }
+
+  private listCases(chat: number) {
+    const rows = this.caseButtons();
+    if (!rows.length) return this.send(chat, "No open cases yet.", { buttons: [[{ text: "＋ New case", callback_data: "n" }]] });
+    return this.send(chat, "Pick a case to talk about. ● means it needs you.", { buttons: [...rows, [{ text: "＋ New case", callback_data: "n" }]] });
+  }
+
+  /** One case: where it stands, what's waiting, and what Reco said last. */
+  private async showCase(chat: number, caseId: string) {
+    const c = this.store.case(caseId);
+    if (!c) return this.send(chat, "That case is gone.");
+    this.setActive(caseId);
+    const thread = this.store.thread(caseId);
+    const last = [...thread].reverse().find((r) => r.type === "agent") as { text: string } | undefined;
+    const waiting = thread.filter((r) => isWaiting(r));
+    const status = c.status === "needs_you" ? "Needs you" : c.status === "resolved" ? "Resolved" : c.status === "waiting" ? "Waiting on the brand" : "Working";
+    const lines = [
+      `<b>${esc(c.title)}</b>`,
+      `${status}${c.goal ? ` · Goal: ${esc(c.goal)}` : ""}`,
+      last ? `\n<i>Reco:</i> ${esc(clip(plain(last.text), 600))}` : "",
+      `\nAnything you send now goes to this case.`,
+    ].filter(Boolean);
+    const buttons: Button[][] = [];
+    if (waiting.length) buttons.push([{ text: `Waiting for you (${waiting.length})`, callback_data: `w:${caseId}` }]);
+    buttons.push([{ text: "Switch case", callback_data: "ca" }, { text: "＋ New case", callback_data: "n" }]);
+    return this.send(chat, lines.join("\n"), { html: true, buttons, caseId });
+  }
+
+  /** Everything waiting on the person (approvals, questions, plans), each with its buttons. */
+  private async listWaiting(chat: number, onlyCase?: string) {
+    const cases = this.store.cases().filter((c) => c.status !== "resolved" && (!onlyCase || c.id === onlyCase));
+    let n = 0;
+    for (const c of cases) {
+      for (const r of this.store.thread(c.id)) {
+        if (!isWaiting(r)) continue;
+        const out = this.render(c.title, c.id, r);
+        if (!out) continue;
+        n++;
+        await this.send(chat, out.text, { html: true, buttons: out.buttons, caseId: c.id });
+        if (n >= 10) return this.send(chat, "There's more waiting: open Reco to see it all.");
+      }
+    }
+    if (!n) return this.send(chat, "Nothing is waiting for you. 🎉", { buttons: [[{ text: "My cases", callback_data: "ca" }]] });
+  }
+
+  /** Apps Reco can use, with Connect buttons that open the sign-in on this phone. */
+  private async listApps(chat: number, note = "") {
+    let conns: { toolkit: string; status: string }[] = [];
+    try {
+      conns = await this.runner().connections();
+    } catch {
+      /* not set up: every app shows Connect */
+    }
+    const on = (t: string) => conns.some((c) => c.toolkit.toLowerCase() === t && c.status === "ACTIVE");
+    const rows: Button[][] = APPS.map((a) => [on(a.toolkit) ? { text: `✓ ${a.name} connected`, callback_data: "x" } : { text: `Connect ${a.name}`, callback_data: `k:${a.toolkit}` }]);
+    return this.send(chat, `${note ? `${note}\n\n` : ""}Apps let Reco read order emails and write to brands for you. X is coming soon.`, { buttons: rows });
+  }
+
   private async onButton(q: NonNullable<Update["callback_query"]>) {
     const chat = q.message?.chat.id;
     if (!chat || chat !== this.cfg.chatId) return;
+    const ack = (text = "") => this.call("answerCallbackQuery", { callback_query_id: q.id, ...(text ? { text: clip(text, 180) } : {}) }).catch(() => {});
     const [kind, caseId, rowId, value] = (q.data ?? "").split(":");
+
+    // Menu buttons: no row to act on.
+    if (kind === "x") return ack();
+    if (kind === "ca") return ack().then(() => this.listCases(chat));
+    if (kind === "ap") return ack().then(() => this.listWaiting(chat));
+    if (kind === "apps") return ack().then(() => this.listApps(chat));
+    if (kind === "c") return ack().then(() => this.showCase(chat, caseId));
+    if (kind === "w") return ack().then(() => this.listWaiting(chat, caseId));
+    if (kind === "n") {
+      this.awaitingNew = true;
+      await ack();
+      return this.send(chat, "What went wrong? Send it in one message: the brand, the order and what you want.");
+    }
+    if (kind === "nt") {
+      await ack();
+      const text = this.pendingText;
+      this.pendingText = "";
+      return text ? this.startCase(chat, text) : this.send(chat, "Send what went wrong and I'll start the case.");
+    }
+    if (kind === "k") {
+      await ack("Opening sign-in…");
+      try {
+        const r = await this.runner().connect(caseId);
+        const name = APPS.find((a) => a.toolkit === caseId)?.name ?? caseId;
+        if (!r.redirectUrl) return this.listApps(chat, `${name} is connected.`);
+        return this.send(chat, `Tap to sign in to ${name}. When you're done, come back and tap “I've signed in”.`, {
+          buttons: [[{ text: `Sign in to ${name}`, url: r.redirectUrl }], [{ text: "I've signed in", callback_data: "apps" }]],
+        });
+      } catch (e) {
+        return this.send(chat, (e as Error).message);
+      }
+    }
+
     const row = caseId && rowId ? this.store.thread(caseId).find((r) => r.id === rowId) : undefined;
     let done = "";
     try {
@@ -216,7 +385,7 @@ export class TelegramBridge {
       done = /already|nothing to/i.test((e as Error).message) ? "Already decided in Reco" : (e as Error).message;
     }
     this.lastCase = caseId || this.lastCase;
-    await this.call("answerCallbackQuery", { callback_query_id: q.id, text: clip(done || "Done", 180) }).catch(() => {});
+    await ack(done || "Done");
     if (q.message && done) await this.call("editMessageReplyMarkup", { chat_id: chat, message_id: q.message.message_id, reply_markup: { inline_keyboard: [[{ text: done, callback_data: "x" }]] } }).catch(() => {});
   }
 

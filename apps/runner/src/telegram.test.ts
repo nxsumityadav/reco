@@ -28,6 +28,8 @@ const runner: TelegramRunner = {
   },
   decide: (id, row, ok) => calls.push(`decide:${id}:${row}:${ok}`),
   plan: (id, row, ok) => calls.push(`plan:${id}:${row}:${ok}`),
+  connect: async (t) => (calls.push(`connect:${t}`), { redirectUrl: `https://connect.example/${t}` }),
+  connections: async () => [{ toolkit: "GMAIL", status: "ACTIVE" }],
 };
 let bridge: TelegramBridge;
 const ME = { id: 42, type: "private", first_name: "Sumit", username: "sumit" };
@@ -126,4 +128,63 @@ test("/new starts a case, /pause pauses everything", async () => {
   await settle();
   assert.ok(calls.includes("new:Flipkart hasn't refunded my return"));
   assert.equal(store.settings().paused, true);
+});
+
+const lastSent = () => sent.filter((x) => x.method === "sendMessage").at(-1)!;
+const buttonsOf = (m: { body: Record<string, unknown> }) =>
+  ((m.body.reply_markup as { inline_keyboard?: { text: string; callback_data?: string; url?: string }[][] } | undefined)?.inline_keyboard ?? []).flat();
+const tap = (data: string) => push({ callback_query: { id: `cb-${data}`, data, message: { message_id: 1, chat: { id: 42 } } } });
+
+test("typing / shows Reco's menu", () => {
+  const cmds = sent.find((x) => x.method === "setMyCommands");
+  assert.ok(cmds, "commands registered at start");
+  const names = (cmds!.body.commands as { command: string }[]).map((c) => c.command);
+  for (const c of ["cases", "new", "approvals", "apps", "pause", "resume"]) assert.ok(names.includes(c), c);
+});
+
+test("/cases lists cases as buttons; tapping one switches the chat to it", async () => {
+  store.saveSettings({ paused: false });
+  store.saveCase({ id: "case00000002", title: "Cult.fit membership refund", brand: "Cult.fit", kind: "Refund", status: "waiting", stage: 0, allowedRecipients: [], allowedDomains: [], createdAt: "", updatedAt: "" });
+  push({ message: { message_id: 10, chat: ME, text: "/cases" } });
+  await settle();
+  const list = buttonsOf(lastSent());
+  assert.ok(list.some((b) => b.text.includes("Cult.fit membership refund")));
+  assert.ok(list.some((b) => b.text.includes("● Samsung TV warranty claim")), "needs-you cases are marked");
+  tap(list.find((b) => b.text.includes("Cult.fit"))!.callback_data!);
+  await settle();
+  assert.match(String(lastSent().body.text), /Cult\.fit membership refund[\s\S]*Anything you send now goes to this case/);
+  push({ message: { message_id: 11, chat: ME, text: "Any news from them?" } });
+  await settle();
+  assert.ok(calls.includes("message:case00000002:Any news from them?"), "plain text goes to the picked case");
+});
+
+test("/new asks what went wrong, and the next message starts the case", async () => {
+  push({ message: { message_id: 12, chat: ME, text: "/new" } });
+  await settle();
+  assert.match(String(lastSent().body.text), /What went wrong\?/);
+  push({ message: { message_id: 13, chat: ME, text: "Amazon sent the wrong phone colour" } });
+  await settle();
+  assert.ok(calls.includes("new:Amazon sent the wrong phone colour"));
+});
+
+test("/approvals sends everything waiting, with its buttons", async () => {
+  store.push("case00000001", { type: "approval", tool: "GMAIL_SEND_EMAIL", channel: "email", title: "Send email", args: { body: "Second follow-up" }, reason: "Ask first.", status: "pending" });
+  const before = sent.length;
+  push({ message: { message_id: 14, chat: ME, text: "/approvals" } });
+  await settle();
+  const msgs = sent.slice(before).filter((x) => x.method === "sendMessage");
+  assert.ok(msgs.some((x) => String(x.body.text).includes("Second follow-up") && buttonsOf(x).some((b) => b.text === "Approve")));
+});
+
+test("/apps shows what's connected and opens sign-in for the rest", async () => {
+  push({ message: { message_id: 15, chat: ME, text: "/apps" } });
+  await settle();
+  const apps = buttonsOf(lastSent());
+  assert.ok(apps.some((b) => b.text === "✓ Gmail connected"));
+  const outlook = apps.find((b) => b.text === "Connect Outlook")!;
+  tap(outlook.callback_data!);
+  await settle();
+  assert.ok(calls.includes("connect:outlook"));
+  const signIn = buttonsOf(lastSent()).find((b) => b.url);
+  assert.equal(signIn?.url, "https://connect.example/outlook", "a sign-in button that opens on the phone");
 });
