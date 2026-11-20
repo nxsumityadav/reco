@@ -40,6 +40,9 @@ test("every call acts as the signed-in person, whatever the app sent", () => {
   assert.equal(exec31.user_id, ME);
   assert.equal(exec31.connected_account_id, undefined);
   assert.equal(accountIdOf("/api/v3/connected_accounts"), null);
+  // Starting a sign-in isn't about an existing account (this was a 404 in production).
+  assert.equal(accountIdOf("/api/v3.1/connected_accounts/link"), null);
+  assert.equal(accountIdOf("/api/v3/connected_accounts/link"), null);
 });
 
 test("files stay inside the person's own folder", () => {
