@@ -9,7 +9,7 @@ export { BRAND_SEED, checkContact, NATIONAL_CHANNELS, type BrandRecord } from ".
 export { createSearch } from "./search";
 export { indexWith, mergeFacts, parseUpdates, reflect, type MemoryUpdate } from "./reflect";
 export { fillArgs, fillTokens, memoryVault, redact, remoteVault, vaultTokensIn, VAULT_FIELDS, type Vault, type VaultField } from "./vault";
-export { builtInTools, composioTools, COMPOSIO_ACTIONS, COMPOSIO_SOON, composioSlugs, guardComposio, loadEach, mcpTools, proxyComposioTools, recipientsOf, type ComposioProxy, type GuardedTool } from "./tools";
+export { builtInTools, composioTools, COMPOSIO_ACTIONS, COMPOSIO_SOON, composioSlugs, guardComposio, loadEach, mcpTools, recipientsOf, type GuardedTool } from "./tools";
 
 /** Postgres checkpointer on the same Supabase database (graph state per case thread). */
 export async function postgresCheckpointer(connectionString: string) {

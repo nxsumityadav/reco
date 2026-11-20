@@ -4,11 +4,23 @@ import type { SearchResult, Services } from "./services";
  * Web search adapters. Firecrawl works keyless (rate-limited per IP), so it is the default
  * when the user hasn't added any search key. Others are used when the user adds their key.
  */
-export function createSearch(opts: { provider?: "firecrawl" | "tinyfish" | "tavily" | "exa" | "brave"; apiKey?: string } = {}): NonNullable<Services["search"]> {
+export function createSearch(
+  opts: { provider?: "firecrawl" | "tinyfish" | "tavily" | "exa" | "brave" | "reco"; apiKey?: string; baseUrl?: string } = {},
+): NonNullable<Services["search"]> {
   const provider = opts.provider ?? "firecrawl";
   return {
     async query(q: string): Promise<SearchResult[]> {
       const signal = AbortSignal.timeout(15_000);
+      if (provider === "reco") {
+        // Reco Cloud: Reco's TinyFish key, behind the reco-connect function and the person's sign-in.
+        const res = await fetch(`${opts.baseUrl}/search?q=${encodeURIComponent(q)}`, { signal, headers: { authorization: `Bearer ${opts.apiKey}` } });
+        if (!res.ok) {
+          const e = (await res.json().catch(() => ({}))) as { error?: { message?: string } };
+          throw new Error(e.error?.message ?? `Search failed (HTTP ${res.status})`);
+        }
+        const j = (await res.json()) as { results?: Item[] };
+        return (j.results ?? []).map(norm);
+      }
       if (provider === "firecrawl") {
         const res = await fetch("https://api.firecrawl.dev/v2/search", {
           method: "POST",

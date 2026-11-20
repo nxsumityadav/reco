@@ -51,11 +51,11 @@ function Hero() {
           Early access for Mac
         </Announce>
         <h1 className="display mt-7 text-[clamp(36px,6.2vw,68px)]">
-          <span className="block text-balance sm:whitespace-nowrap">The brand has a support team.</span>
-          <span className="block">Now you do too.</span>
+          <span className="block text-balance sm:whitespace-nowrap">Don't chase customer care.</span>
+          <span className="block">Reco will.</span>
         </h1>
         <p className="mt-5 max-w-xl text-[17px] leading-relaxed text-balance text-ink-soft sm:text-[19px]">
-          Reco chases refunds, warranties, returns and cancellations until they're sorted. Tell it once.
+          Tell Reco once. It chases the company until it's sorted. You just approve.
         </p>
         <div className="mt-8 flex flex-wrap justify-center gap-3">
           <a href="#waitlist" className="btn btn-dark">

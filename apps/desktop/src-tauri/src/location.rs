@@ -1,17 +1,19 @@
-//! "Use my location" in onboarding: one reading from macOS Location Services.
-//! The coordinates go back to the UI, which picks the nearest city from a bundled list.
-//! Nothing is sent anywhere and nothing is stored.
+//! "Use my location": one reading from macOS Location Services, plus the PIN code for it from
+//! Apple's own geocoder. The coordinates go back to the UI, which picks the nearest city from a
+//! bundled list; the PIN fills the profile's PIN code. Nothing else is sent and nothing is stored.
 
 use objc2::rc::Retained;
 use objc2::runtime::ProtocolObject;
 use objc2::{define_class, msg_send, DefinedClass, MainThreadMarker, MainThreadOnly};
-use objc2_core_location::{kCLLocationAccuracyKilometer, CLAuthorizationStatus, CLLocation, CLLocationManager, CLLocationManagerDelegate};
+use block2::RcBlock;
+use objc2_core_location::{kCLLocationAccuracyHundredMeters, CLAuthorizationStatus, CLGeocoder, CLLocation, CLLocationManager, CLLocationManagerDelegate, CLPlacemark};
 use objc2_foundation::{NSArray, NSError, NSObject, NSObjectProtocol};
 use std::cell::RefCell;
 use std::sync::mpsc::Sender;
 use std::sync::Mutex;
 
-pub type Reply = Result<(f64, f64), String>;
+/// Latitude, longitude and the PIN code there (when Apple's geocoder knows it).
+pub type Reply = Result<(f64, f64, Option<String>), String>;
 
 pub struct Ivars {
     tx: Mutex<Option<Sender<Reply>>>,
@@ -29,10 +31,25 @@ define_class!(
     unsafe impl CLLocationManagerDelegate for Delegate {
         #[unsafe(method(locationManager:didUpdateLocations:))]
         fn did_update(&self, _manager: &CLLocationManager, locations: &NSArray<CLLocation>) {
-            if let Some(loc) = locations.lastObject() {
-                let c = unsafe { loc.coordinate() };
-                self.send(Ok((c.latitude, c.longitude)));
-            }
+            let Some(loc) = locations.lastObject() else { return };
+            let c = unsafe { loc.coordinate() };
+            let (lat, lon) = (c.latitude, c.longitude);
+            let Some(tx) = self.ivars().tx.lock().unwrap().take() else { return };
+            // The PIN code for this spot. If the geocoder fails (offline), the city still fills.
+            let tx = Mutex::new(Some(tx));
+            let done = RcBlock::new(move |marks: *mut NSArray<CLPlacemark>, _err: *mut NSError| {
+                let pin = unsafe { marks.as_ref() }
+                    .and_then(|a| a.firstObject())
+                    .and_then(|p| unsafe { p.postalCode() })
+                    .map(|s| s.to_string())
+                    .filter(|s| s.chars().all(|c| c.is_ascii_digit()) && s.len() == 6);
+                if let Some(tx) = tx.lock().unwrap().take() {
+                    let _ = tx.send(Ok((lat, lon, pin)));
+                }
+            });
+            let geocoder = unsafe { CLGeocoder::new() };
+            unsafe { geocoder.reverseGeocodeLocation_completionHandler(&loc, RcBlock::as_ptr(&done)) };
+            GEOCODER.with(|g| *g.borrow_mut() = Some(geocoder));
         }
 
         #[unsafe(method(locationManager:didFailWithError:))]
@@ -68,6 +85,8 @@ impl Delegate {
 }
 
 thread_local! {
+    // Keeps the geocoder alive until it answers.
+    static GEOCODER: RefCell<Option<Retained<CLGeocoder>>> = const { RefCell::new(None) };
     // Keeps the manager and its delegate alive until the next request.
     static ACTIVE: RefCell<Option<(Retained<CLLocationManager>, Retained<Delegate>)>> = const { RefCell::new(None) };
 }
@@ -86,7 +105,8 @@ pub fn start(tx: Sender<Reply>) {
     let manager = unsafe { CLLocationManager::new() };
     unsafe {
         manager.setDelegate(Some(ProtocolObject::from_ref(&*delegate)));
-        manager.setDesiredAccuracy(kCLLocationAccuracyKilometer);
+        // Close enough to tell PIN codes apart, which are a few km across in cities.
+        manager.setDesiredAccuracy(kCLLocationAccuracyHundredMeters);
         match manager.authorizationStatus() {
             CLAuthorizationStatus::NotDetermined => manager.requestWhenInUseAuthorization(),
             // Already decided: didChangeAuthorization fires on setDelegate and handles it.

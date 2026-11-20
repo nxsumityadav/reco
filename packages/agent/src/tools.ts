@@ -496,42 +496,18 @@ export function guardComposio(t: StructuredToolInterface): GuardedTool {
   };
 }
 
-export async function composioTools(apiKey: string, userId: string, filesDir?: string): Promise<GuardedTool[]> {
+export async function composioTools(apiKey: string, userId: string, filesDir?: string, baseURL?: string): Promise<GuardedTool[]> {
   const { Composio } = await import("@composio/core");
   const { LangchainProvider } = await import("@composio/langchain");
   const composio = new Composio({
     apiKey,
     provider: new LangchainProvider(),
+    // Reco Cloud: through the reco-connect proxy, which holds Reco's key and pins this person.
+    ...(baseURL ? { baseURL, defaultHeaders: { Authorization: `Bearer ${apiKey}` }, allowTracking: false } : {}),
     ...(filesDir ? { dangerouslyAllowAutoUploadDownloadFiles: true, fileUploadDirs: [filesDir] } : {}),
   });
   const loaded = await loadEach(composioSlugs(), async (tools) => (await composio.tools.get(userId, { tools })) as unknown as StructuredToolInterface[]);
   return loaded.map(guardComposio);
-}
-
-/**
- * Reco's own Composio account, reached through the reco-composio function with the person's session:
- * the key stays on Reco's server and the person's apps are connected under their Reco account.
- */
-export interface ComposioProxy {
-  /** Tool definitions: slug, description and JSON-schema input. */
-  tools(slugs: string[]): Promise<{ slug: string; description: string; input: Record<string, unknown> }[]>;
-  execute(slug: string, args: Record<string, unknown>): Promise<unknown>;
-}
-
-export async function proxyComposioTools(proxy: ComposioProxy): Promise<GuardedTool[]> {
-  const defs = await loadEach(composioSlugs(), (slugs) => proxy.tools(slugs));
-  return defs.map((d) =>
-    guardComposio(
-      tool(async (args: Record<string, unknown>) => {
-        const out = await proxy.execute(d.slug, args);
-        return typeof out === "string" ? out : JSON.stringify(out);
-      }, {
-        name: d.slug,
-        description: d.description.slice(0, 1024),
-        schema: { type: "object", properties: {}, ...d.input } as Record<string, unknown>,
-      }) as unknown as StructuredToolInterface,
-    ),
-  );
 }
 
 /** Tools from user-added MCP servers. Always treated as external: they ask before running. */

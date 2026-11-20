@@ -9,8 +9,9 @@ import { createServer, type Server } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
-import type { ComposioProxy } from "@reco/agent";
-import { type ComposioAccounts, Runner } from "../runs";
+import { guardComposio } from "@reco/agent";
+import { tool, type StructuredToolInterface } from "@langchain/core/tools";
+import { Runner } from "../runs";
 import { FileSaver } from "../saver";
 import { Store, type CaseRow, type Settings } from "../store";
 import type { DueRow } from "./db";
@@ -140,27 +141,23 @@ async function fakeModel(script: Msg[]) {
   return { url: `http://127.0.0.1:${(server.address() as { port: number }).port}/v1`, seen, served: () => i };
 }
 
-/** The person's Gmail, through Composio. */
+/** The person's Gmail, through Composio: the same tool names and policy classes as the real ones. */
 function fakeGmail() {
   const executed: { slug: string; args: Record<string, unknown> }[] = [];
   const schema = (props: Record<string, unknown>) => ({ type: "object", properties: props });
-  const proxy: ComposioProxy & ComposioAccounts = {
-    tools: async (slugs) =>
-      [
-        { slug: "GMAIL_FETCH_EMAILS", description: "Search Gmail", input: schema({ query: { type: "string" } }) },
-        { slug: "GMAIL_REPLY_TO_THREAD", description: "Reply in a Gmail thread", input: schema({ thread_id: { type: "string" }, recipient_email: { type: "string" }, message_body: { type: "string" } }) },
-        { slug: "GMAIL_SEND_EMAIL", description: "Send an email", input: schema({ recipient_email: { type: "string" }, subject: { type: "string" }, body: { type: "string" } }) },
-      ].filter((t) => slugs.includes(t.slug)),
-    execute: async (slug, args) => {
-      executed.push({ slug, args });
-      if (slug === "GMAIL_FETCH_EMAILS") return { successful: true, data: { messages: [{ threadId: "t1", from: "support@samsung.com", subject: "Re: TV repair", body: "We can send a technician on Monday. Please confirm." }] } };
-      return { successful: true, data: { id: "sent1" } };
-    },
-    authorize: async () => ({ id: "x", redirectUrl: null }),
-    connections: async () => [],
-    disconnect: async () => {},
+  const defs = [
+    { slug: "GMAIL_FETCH_EMAILS", description: "Search Gmail", input: schema({ query: { type: "string" } }) },
+    { slug: "GMAIL_REPLY_TO_THREAD", description: "Reply in a Gmail thread", input: schema({ thread_id: { type: "string" }, recipient_email: { type: "string" }, message_body: { type: "string" } }) },
+    { slug: "GMAIL_SEND_EMAIL", description: "Send an email", input: schema({ recipient_email: { type: "string" }, subject: { type: "string" }, body: { type: "string" } }) },
+  ];
+  const execute = async (slug: string, args: Record<string, unknown>) => {
+    executed.push({ slug, args });
+    if (slug === "GMAIL_FETCH_EMAILS") return { successful: true, data: { messages: [{ threadId: "t1", from: "support@samsung.com", subject: "Re: TV repair", body: "We can send a technician on Monday. Please confirm." }] } };
+    return { successful: true, data: { id: "sent1" } };
   };
-  return { proxy, executed };
+  const load = async () =>
+    defs.map((d) => guardComposio(tool(async (args: Record<string, unknown>) => JSON.stringify(await execute(d.slug, args)), { name: d.slug, description: d.description, schema: d.input as Record<string, unknown> } as never) as unknown as StructuredToolInterface));
+  return { load, executed };
 }
 
 /** The person's cloud copy as their Mac left it: one case due, Mac off for an hour. */
@@ -175,7 +172,7 @@ async function seed(cloud: FakeCloud, settings: Partial<Settings>, vaultFields: 
 async function runOnce(cloud: FakeCloud, model: string, gmail: ReturnType<typeof fakeGmail>) {
   const { claimed } = await chaseTick(cloud.worker());
   assert.equal(claimed.length, 1, "the due case is picked up");
-  return runClaimedCase(claimed[0], { db: cloud.worker(), keys: { cloudUrl: model, runnerSecret: SECRET }, composioProxy: () => gmail.proxy, browser: null });
+  return runClaimedCase(claimed[0], { db: cloud.worker(), keys: { cloudUrl: model, runnerSecret: SECRET }, composioTools: gmail.load, browser: null });
 }
 
 test("Mac off: the cloud reads Gmail, a reply that needs approval waits, and the Mac sends it once approved", async () => {
@@ -215,7 +212,7 @@ test("Mac off: the cloud reads Gmail, a reply that needs approval waits, and the
   dirs.push(dir);
   const store = new Store(dir);
   store.saveSettings({ modelsMode: "cloud", mode: "ask", onboarded: true });
-  const runner = new Runner(store, { models: [], services: {}, vault: {} }, () => {}, { composioProxy: () => gmail.proxy });
+  const runner = new Runner(store, { models: [], services: {}, vault: {} }, () => {}, { composioTools: gmail.load });
   runner.setCloud({ url: model.url, token: "mac-session-token" });
   const sync = new CloudSync({ store, checkpoints: runner.checkpoints, vault: {}, db: cloud.db(USER), userId: USER, pushDelayMs: 5, onPulled: (id) => runner.resumeWaiting(id) });
   await sync.start();

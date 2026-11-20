@@ -4,6 +4,7 @@ import { Hono } from "hono";
 import { cors } from "hono/cors";
 import { streamSSE } from "hono/streaming";
 import { readFile } from "./understand";
+import type { TelegramBridge } from "./telegram";
 import type { Runner } from "./runs";
 import type { CloudLink } from "./cloud/link";
 import { seedMemory } from "./onboarding";
@@ -15,7 +16,7 @@ type Listener = (e: { type: string; caseId?: string; text?: string }) => void;
  * The local API the desktop app talks to. Bound to 127.0.0.1 only, and every request needs the
  * per-launch token the app passed in, so other apps and websites on this Mac can't use it.
  */
-export function createServer(opts: { store: Store; runner: () => Runner; token: string; listeners: Set<Listener>; cloud?: CloudLink }) {
+export function createServer(opts: { store: Store; runner: () => Runner; token: string; listeners: Set<Listener>; telegram?: () => TelegramBridge | null; cloud?: CloudLink }) {
   const { store, token, listeners } = opts;
   const app = new Hono();
 
@@ -58,6 +59,15 @@ export function createServer(opts: { store: Store; runner: () => Runner; token: 
   // Settings and profile (non-secret)
   app.patch("/settings", async (c) => c.json(store.saveSettings(await c.req.json())));
   // The app's Reco account session, for Reco Cloud. Held in memory, never written to disk.
+  // Telegram: whether a bot is set up, and the code to link a chat.
+  app.get("/telegram", (c) => {
+    const t = opts.telegram?.();
+    return c.json(t ? { configured: true, ...t.status() } : { configured: false });
+  });
+  app.post("/telegram/unpair", (c) => {
+    opts.telegram?.()?.unpair();
+    return c.json(opts.telegram?.()?.status() ?? { configured: false });
+  });
   app.post("/cloud", async (c) => {
     const b = (await c.req.json().catch(() => ({}))) as { url?: string; token?: string; anonKey?: string };
     const s = b.url && b.token ? { url: String(b.url), token: String(b.token), ...(b.anonKey ? { anonKey: String(b.anonKey) } : {}) } : null;

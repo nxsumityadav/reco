@@ -1,4 +1,4 @@
-import { BrowserIcon, CloudBackupIcon, Delete02Icon, Globe02Icon, Key01Icon, Loading03Icon, Plug01Icon, SecurityLockIcon, Tick02Icon } from "@hugeicons/core-free-icons";
+import { BrowserIcon, CloudBackupIcon, TelegramIcon, Delete02Icon, Globe02Icon, Key01Icon, Loading03Icon, Plug01Icon, SecurityLockIcon, Tick02Icon } from "@hugeicons/core-free-icons";
 import { useCallback, useEffect, useState } from "react";
 import { toast } from "sonner";
 import { Icon, type IconData } from "@/components/icon";
@@ -9,24 +9,32 @@ import { Switch } from "@/components/ui/switch";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { GetKeyLink, SecretInput } from "@/components/key-field";
 import { FileStorageTab } from "@/components/file-storage";
+import { TelegramTab } from "@/components/telegram-tab";
 import { appConnectors, browserProviders, searchProviders, type KeyedService } from "@/data/connectors";
 import { errorText, isTauri, native, openExternal } from "@/lib/native";
 import { useRunner } from "@/lib/runner";
 import { cn } from "@/lib/utils";
 import { SettingsHeader } from "./layout";
 
-type Tab = "apps" | "browser" | "search" | "files";
+type Tab = "apps" | "telegram" | "browser" | "search" | "files";
 const tabs: { id: Tab; label: string; icon: IconData }[] = [
   { id: "apps", label: "Apps", icon: Plug01Icon },
+  { id: "telegram", label: "Telegram", icon: TelegramIcon },
   { id: "browser", label: "Browser", icon: BrowserIcon },
   { id: "search", label: "Web search", icon: Globe02Icon },
   { id: "files", label: "File storage", icon: CloudBackupIcon },
 ];
-const KEYED = ["composio", ...browserProviders.map((b) => b.id), ...searchProviders.map((s) => s.id)].filter((id) => id !== "chrome");
+const KEYED = ["composio", "telegram", ...browserProviders.map((b) => b.id), ...searchProviders.map((s) => s.id)].filter((id) => id !== "chrome");
 
 export function ConnectorsSettings() {
-  const { reload } = useRunner();
+  const { reload, state } = useRunner();
+  const cloud = (state?.settings.keysMode ?? "cloud") === "cloud";
   const [tab, setTab] = useState<Tab>("apps");
+  // On Reco Cloud, search, the browser and file storage come with it: only apps and Telegram to set up.
+  const shown = cloud ? tabs.filter((t) => t.id === "apps" || t.id === "telegram") : tabs;
+  useEffect(() => {
+    if (!shown.some((t) => t.id === tab)) setTab("apps");
+  }, [cloud]);
   const [keys, setKeys] = useState<Record<string, string>>({});
   const [editing, setEditing] = useState<{ id: string; name: string; site: string } | null>(null);
 
@@ -50,7 +58,7 @@ export function ConnectorsSettings() {
           value={tab}
           onChange={setTab}
           ariaLabel="Connector type"
-          options={tabs.map((t) => ({
+          options={shown.map((t) => ({
             value: t.id,
             label: (
               <>
@@ -62,7 +70,8 @@ export function ConnectorsSettings() {
         />
       </div>
 
-      {tab === "apps" && <AppsTab composioLast4={keys.composio} onEditKey={() => setEditing({ id: "composio", name: "Composio", site: "composio.dev" })} />}
+      {tab === "apps" && <AppsTab cloud={cloud} composioLast4={keys.composio} onEditKey={() => setEditing({ id: "composio", name: "Composio", site: "composio.dev" })} />}
+      {tab === "telegram" && <TelegramTab last4={keys.telegram} onSaved={onKeyChanged} />}
       {tab === "browser" && <ServiceList services={browserProviders} keys={keys} onEdit={setEditing} />}
       {tab === "search" && <ServiceList services={searchProviders} keys={keys} onEdit={setEditing} />}
       {tab === "files" && <FileStorageTab onSaved={reload} />}
@@ -72,19 +81,21 @@ export function ConnectorsSettings() {
   );
 }
 
-function AppsTab({ composioLast4, onEditKey }: { composioLast4?: string; onEditKey: () => void }) {
+function AppsTab({ composioLast4, onEditKey, cloud }: { composioLast4?: string; onEditKey: () => void; cloud: boolean }) {
   const { api } = useRunner();
+  // On Reco Cloud, Reco's Composio does the connecting; no key of your own.
+  const ready = cloud || !!composioLast4;
   const [conns, setConns] = useState<{ id: string; toolkit: string; status: string }[]>([]);
   const [busy, setBusy] = useState<string | null>(null);
 
   const load = useCallback(async () => {
-    if (!api || !composioLast4) return setConns([]);
+    if (!api || !ready) return setConns([]);
     try {
       setConns(await api.apps());
     } catch {
       setConns([]);
     }
-  }, [api, composioLast4]);
+  }, [api, ready]);
   useEffect(() => {
     void load();
   }, [load]);
@@ -115,12 +126,14 @@ function AppsTab({ composioLast4, onEditKey }: { composioLast4?: string; onEditK
 
   return (
     <>
-      <ServiceRow
-        s={{ id: "composio", name: "Composio", description: composioLast4 ? "Connects your apps securely" : "Needed to connect Gmail, X and more. Free plan, no card.", site: "composio.dev", tags: [] }}
-        last4={composioLast4}
-        onEdit={onEditKey}
-      />
-      <div className={cn("mt-4 grid gap-3 sm:grid-cols-2", !composioLast4 && "pointer-events-none opacity-50")}>
+      {!cloud && (
+        <ServiceRow
+          s={{ id: "composio", name: "Composio", description: composioLast4 ? "Connects your apps securely" : "Needed to connect Gmail, X and more. Free plan, no card.", site: "composio.dev", tags: [] }}
+          last4={composioLast4}
+          onEdit={onEditKey}
+        />
+      )}
+      <div className={cn("grid gap-3 sm:grid-cols-2", !cloud && "mt-4", !ready && "pointer-events-none opacity-50")}>
         {appConnectors.map((a) => {
           const conn = conns.find((c) => c.toolkit.toLowerCase() === a.toolkit && c.status === "ACTIVE");
           return (
@@ -338,7 +351,7 @@ function KeysMode() {
       <div className="min-w-0 flex-1">
         <div className="text-[14px] font-medium">Reco Cloud</div>
         <div className="mt-0.5 text-[13px] text-muted-foreground">
-          {cloud ? "Use Reco's connectors, free within daily limits." : "Using your own keys below."}
+          {cloud ? "Search, browser and file storage are included. Just connect your apps." : "Using your own keys below."}
         </div>
       </div>
       <Switch

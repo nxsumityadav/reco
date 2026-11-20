@@ -1,4 +1,5 @@
-import { ArrowLeft01Icon, ArrowRight01Icon, CloudIcon, Key01Icon, Tick02Icon } from "@hugeicons/core-free-icons";
+import { invoke } from "@tauri-apps/api/core";
+import { ArrowLeft01Icon, ArrowRight01Icon, CloudIcon, Key01Icon, SecurityLockIcon, Tick02Icon } from "@hugeicons/core-free-icons";
 import { useEffect, useState, type ReactNode } from "react";
 import { useNavigate } from "react-router";
 import { toast } from "sonner";
@@ -8,7 +9,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import type { AutonomyMode } from "@/lib/store";
-import { errorText, native } from "@/lib/native";
+import { errorText, native, isTauri } from "@/lib/native";
 import { KeychainBanner } from "@/components/keychain-banner";
 import { KeyField } from "@/components/key-field";
 import { providerById } from "@/data/providers";
@@ -131,6 +132,7 @@ export function OnboardingRoute() {
   const [name, setName] = useState("");
   const [email, setEmail] = useState(session?.user.email ?? "");
   const [place, setPlace] = useState({ state: "", city: "" });
+  const [pin, setPin] = useState("");
   const [prefs, setPrefs] = useState<Prefs>({ tone: "firm", language: "English", shops: [], publicPosts: true });
 
   const [openCode, setOpenCode] = useState(false);
@@ -143,15 +145,15 @@ export function OnboardingRoute() {
     });
   }, []);
 
-  // On Reco Cloud, Reco brings the AI model, so that step is skipped.
-  const steps = runOn === "cloud" ? order.filter((s) => s !== "model") : order;
+  // On Reco Cloud, Reco brings the AI, search, browser and apps, so those steps are skipped.
+  const steps = runOn === "cloud" ? order.filter((s) => !["model", "search", "browser", "apps"].includes(s)) : order;
   const i = steps.indexOf(step);
   const next = () => setStep(steps[Math.min(i + 1, steps.length - 1)]);
   const back = () => setStep(steps[Math.max(i - 1, 0)]);
   const finish = async () => {
     try {
       if (!api) throw new Error("Reco is still starting. Try again in a moment.");
-      await api.patchSettings({ modelsMode: runOn === "cloud" ? "cloud" : "own" });
+      await api.patchSettings({ modelsMode: runOn === "cloud" ? "cloud" : "own", keysMode: runOn === "cloud" ? "cloud" : "own" });
       const r = await api.onboard({
         profile: { name: name.trim(), email: email.trim(), city: place.city.trim(), state: place.state },
         prefs,
@@ -258,7 +260,7 @@ export function OnboardingRoute() {
                   icon={CloudIcon}
                   title="Reco Cloud"
                   badge="Free"
-                  lines={["AI included, free every day", "No API keys to set up", "Reads text and photos"]}
+                  lines={["AI, search and apps included", "No API keys to set up", "Free every day"]}
                 />
               )}
               <RunCard
@@ -375,7 +377,22 @@ export function OnboardingRoute() {
                 <Label htmlFor="ob-email" className="text-[13px]">Email</Label>
                 <Input id="ob-email" type="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="Where brands reply" className="h-9" autoComplete="email" />
               </div>
-              <PlacePicker state={place.state} city={place.city} onChange={setPlace} />
+              <PlacePicker
+                state={place.state}
+                city={place.city}
+                onChange={setPlace}
+                onPin={(p) => {
+                  setPin(p);
+                  // Private details live encrypted on this Mac, never in Reco's AI.
+                  if (isTauri) void invoke("save_vault_field", { field: "pin_code", value: p }).catch(() => {});
+                }}
+              />
+              {pin && (
+                <p className="-mt-2 flex items-center gap-1.5 text-[12.5px] text-muted-foreground sm:col-span-2">
+                  <Icon icon={SecurityLockIcon} className="size-3.5 text-success" />
+                  PIN code {pin}, saved privately on this Mac.
+                </p>
+              )}
             </div>
             <Footer onBack={back} onNext={next} nextDisabled={!name.trim()} />
           </>

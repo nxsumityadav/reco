@@ -14,8 +14,8 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { remoteVault, type ComposioProxy } from "@reco/agent";
-import { Runner, type ComposioAccounts, type RunnerOptions, type Secrets } from "../runs";
+import { remoteVault, type GuardedTool } from "@reco/agent";
+import { Runner, type RunnerOptions, type Secrets } from "../runs";
 import { Store, type CaseRow, type FileRow, type Settings } from "../store";
 import { importThread } from "./checkpoint";
 import type { CloudDb, DueRow, RemoteCase, WorkerDb } from "./db";
@@ -66,7 +66,7 @@ export interface RunDeps {
   keys: WorkerKeys;
   /** Tests swap these. */
   browser?: RunnerOptions["browser"];
-  composioProxy?: () => (ComposioProxy & ComposioAccounts) | null;
+  composioTools?: () => Promise<GuardedTool[]>;
   /** Release Steel sessions and the like once the run is over. */
   cleanup?: () => Promise<void>;
   log?: (msg: string, data?: Record<string, unknown>) => void;
@@ -159,7 +159,9 @@ async function hydrate(
     userId: claim.userId,
     browser: deps.browser ?? null,
     vault: remoteVault(account.vaultFields),
-    composioProxy: deps.composioProxy,
+    // Reco's Composio and TinyFish keys are right here: use them directly, as this person.
+    onServer: true,
+    composioTools: deps.composioTools,
   });
   importThread(runner.checkpoints, r.id, r.checkpoint);
   runner.setCloud({ url: deps.keys.cloudUrl, token: deps.keys.runnerSecret, headers: { "x-reco-user": claim.userId } });

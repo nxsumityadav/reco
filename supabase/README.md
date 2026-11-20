@@ -30,23 +30,22 @@ OpenAI chat-completions format. Requests need the signed-in user's access token 
 
 ## Reco 24/7 (cases keep moving while the Mac is off)
 
-The Mac's runner syncs every case to the `cloud_*` tables (migration `20261124000000_cloud_cases.sql`)
-and beats a heartbeat each minute. When the heartbeat is older than 10 minutes, the Trigger.dev task
-in `apps/cloud` picks up due cases, runs the same agent, and writes the results back. See
-`apps/cloud/README.md`.
+The Mac's runner syncs every case to the `cloud_*` tables and beats a heartbeat each minute. When
+the heartbeat is older than 10 minutes, the Trigger.dev task in `apps/cloud` picks up due cases,
+runs the same agent, and writes the results back. See `apps/cloud/README.md`.
 
-```bash
-supabase db push                       # adds the cloud_* tables and RPCs
-# A long random string shared by reco-cloud and the Trigger.dev worker (openssl rand -hex 32):
-supabase secrets set RECO_CLOUD_RUNNER_SECRET=... RECO_COMPOSIO_API_KEY=...
-# Both functions check the caller themselves (the worker's secret isn't a Supabase JWT):
-supabase functions deploy reco-cloud --no-verify-jwt
-supabase functions deploy reco-composio --no-verify-jwt
-```
+1. SQL editor: paste and run, in order, `migrations/20261124000000_cloud_cases.sql` (tables),
+   `20261124000001_cloud_sync.sql` (heartbeat, push, pull), `20261124000002_cloud_worker.sql`
+   (due, claim, finish).
+2. Edge Functions → Secrets: add `RECO_CLOUD_RUNNER_SECRET`, a long random string
+   (`openssl rand -hex 32`) that only reco-cloud and the Trigger.dev worker know.
+3. Edge Functions → reco-cloud: paste the new `functions/reco-cloud/index.ts` and deploy, with
+   "Verify JWT" **off** (the worker's secret isn't a Supabase JWT; the function checks every caller
+   itself, as before for people).
 
-`reco-composio` is Reco's own Composio account for signed-in people (Reco Cloud keys): the Mac
-connects Gmail, Reddit, LinkedIn through it under the person's Supabase user id, which is the same
-identity the worker uses, so the Gmail connected on the Mac is the one read while it's off.
+The worker reaches Gmail with Reco's Composio key directly, with the person's Supabase user id as
+the Composio user id: the same identity reco-connect pins on the Mac, so the Gmail connected in the
+app is the one read while the Mac is off.
 
 ## Sign-in rules (Dashboard)
 

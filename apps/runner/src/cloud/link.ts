@@ -1,11 +1,11 @@
 /**
- * The Mac's link to Reco Cloud: the signed-in session the app hands over (POST /cloud), Reco
- * Cloud's model and connectors through it, and the 24/7 sync. Held in memory only.
+ * The Mac's link to Reco Cloud: the signed-in session the app hands over (POST /cloud), passed on
+ * to the Runner (Reco Cloud's model, and connectors through reco-connect), and the 24/7 sync.
+ * Held in memory only.
  */
 import type { VaultField } from "@reco/agent";
 import type { Runner } from "../runs";
 import type { Store } from "../store";
-import { recoComposio } from "./composio";
 import { restDb, userIdOf } from "./db";
 import { CloudSync } from "./sync";
 
@@ -21,7 +21,6 @@ export interface CloudSession {
 export class CloudLink {
   private session: (CloudSession & { supabaseUrl: string; userId: string }) | null = null;
   private sync: CloudSync | null = null;
-  readonly composio = recoComposio(() => this.session);
 
   constructor(
     private o: { store: Store; runner: () => Runner; vault: Partial<Record<VaultField, string>>; emit: (e: { type: "state" | "case"; caseId?: string }) => void },

@@ -6,7 +6,8 @@ Keeps chasing a signed-in Reco Cloud person's cases while their Mac is off.
 Mac on   runner chases with the Mac's Chrome, pushes every change, heartbeat each minute
 Mac off  reco-chase (every 5 min) → due cases whose heartbeat is > 10 min old → lease each
          reco-chase-case → same Runner + agent: Reco Cloud model (reco-cloud function),
-                           Reco's Composio as the person (Gmail…), TinyFish search, Steel browser
+                           Reco's Composio key with user_id = the person's Supabase id (the
+                           identity reco-connect pins on the Mac), TinyFish search, Steel browser
          → results written back, lease released
 Mac on   runner pulls first, shows approvals, carries on
 ```
@@ -31,8 +32,9 @@ here only wire it to Trigger.dev.
 
 ## Deploy (you run these)
 
-1. Supabase: `supabase db push`, set `RECO_CLOUD_RUNNER_SECRET` and `RECO_COMPOSIO_API_KEY`, deploy
-   `reco-cloud` and `reco-composio` with `--no-verify-jwt` (see `supabase/README.md`).
+1. Supabase (dashboard): run the three `20261124*` migrations in the SQL editor, add the
+   `RECO_CLOUD_RUNNER_SECRET` secret, redeploy `reco-cloud` with Verify JWT off (see
+   `supabase/README.md`).
 2. Add `RECO_CLOUD_RUNNER_SECRET` (the same value) to the repo's `.env.local`.
 3. Deploy the tasks. With `.env.local` loaded, the project ref is read and these are copied to
    Trigger.dev's environment variables: `SUPABASE_URL`, `SUPABASE_SECRET_KEY`,

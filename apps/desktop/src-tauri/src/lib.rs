@@ -613,7 +613,7 @@ async fn opencode_models() -> Vec<String> {
 
 /// Services whose keys the user can bring. Each one is verified with a real request
 /// before it's saved, so a typo or a random string is never saved.
-const SERVICES: &[&str] = &["composio", "tinyfish", "firecrawl", "tavily", "exa", "brave", "browserbase", "steel", "storage"];
+const SERVICES: &[&str] = &["composio", "tinyfish", "firecrawl", "tavily", "exa", "brave", "browserbase", "steel", "storage", "telegram"];
 
 fn check_service(service: &str) -> Result<(), String> {
     if SERVICES.contains(&service) {
@@ -671,6 +671,13 @@ async fn verify_service_key(service: &str, key: &str) -> Result<(), String> {
             .header("X-Subscription-Token", key),
         "browserbase" => c.get("https://api.browserbase.com/v1/projects").header("X-BB-API-Key", key),
         "steel" => c.get("https://api.steel.dev/v1/sessions").header("steel-api-key", key),
+        // A bot token from @BotFather, like 123456789:AA…; getMe answers only for a real one.
+        "telegram" => {
+            if !key.contains(':') {
+                return Err("That isn't a bot token. @BotFather gives one like 123456789:AAH…".into());
+            }
+            c.get(format!("https://api.telegram.org/bot{key}/getMe"))
+        }
         _ => return Err("Unknown service".into()),
     };
     let res = req.send().await.map_err(describe)?;
@@ -967,7 +974,7 @@ fn data_dir(app: tauri::AppHandle) -> Result<String, String> {
 
 /// One location reading for onboarding ("Use my location"). Returns [latitude, longitude].
 #[tauri::command]
-async fn locate(app: tauri::AppHandle) -> Result<(f64, f64), String> {
+async fn locate(app: tauri::AppHandle) -> Result<(f64, f64, Option<String>), String> {
     #[cfg(target_os = "macos")]
     {
         let (tx, rx) = std::sync::mpsc::channel();

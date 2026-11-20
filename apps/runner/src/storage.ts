@@ -79,3 +79,51 @@ export class FileSync {
     if (back.toString() !== "ok") throw new Error("The bucket answered, but the test file came back different.");
   }
 }
+
+/**
+ * Reco Cloud's storage: files go to Reco's bucket under the person's own folder, through
+ * short-lived URLs signed by the reco-connect function. The app never holds the bucket keys.
+ */
+export class CloudFileSync {
+  constructor(private base: string, private token: () => string | null) {}
+
+  key(path: string) {
+    return path.replace(/^\/+/, "");
+  }
+
+  private async signed(op: "put" | "get" | "delete", path: string) {
+    const token = this.token();
+    if (!token) throw new Error("Sign in to Reco to use Reco Cloud storage.");
+    const res = await fetch(`${this.base}/files/sign`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+      body: JSON.stringify({ op, path }),
+    });
+    const j = (await res.json().catch(() => ({}))) as { url?: string; error?: { message?: string } };
+    if (!res.ok || !j.url) throw new Error(j.error?.message ?? `Reco Cloud storage answered ${res.status}`);
+    return j.url;
+  }
+
+  async put(key: string, bytes: Uint8Array, type = "application/octet-stream") {
+    const res = await fetch(await this.signed("put", key), { method: "PUT", body: new Blob([bytes as BlobPart]), headers: { "content-type": type } });
+    if (!res.ok) throw new Error(`Upload failed (${res.status})`);
+  }
+
+  async get(key: string): Promise<Buffer> {
+    const res = await fetch(await this.signed("get", key));
+    if (!res.ok) throw new Error(`Download failed (${res.status})`);
+    return Buffer.from(await res.arrayBuffer());
+  }
+
+  async remove(key: string) {
+    await fetch(await this.signed("delete", key), { method: "DELETE" });
+  }
+
+  async test() {
+    const k = this.key(`.reco-check-${Date.now()}`);
+    await this.put(k, new TextEncoder().encode("ok"), "text/plain");
+    const back = await this.get(k);
+    await this.remove(k);
+    if (back.toString() !== "ok") throw new Error("Reco Cloud storage answered, but the test file came back different.");
+  }
+}
