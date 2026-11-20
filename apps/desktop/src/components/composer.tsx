@@ -129,7 +129,10 @@ export function Composer({
   model,
   onModel,
   disabled,
+  context,
 }: {
+  /** A tag above the box saying what this message is for (e.g. changing the plan). Focuses the box. */
+  context?: { label: string; onClear: () => void } | null;
   placeholder: string;
   onSubmit: (text: string, files: File[]) => void | Promise<void>;
   autoFocus?: boolean;
@@ -155,6 +158,9 @@ export function Composer({
     requestAnimationFrame(resize);
   });
   const listening = dictation.state !== "idle";
+  useEffect(() => {
+    if (context) requestAnimationFrame(() => ref.current?.focus());
+  }, [context]);
   const [files, setFiles] = useState<File[]>([]);
   const [drag, setDrag] = useState(false);
   const ref = useRef<HTMLTextAreaElement>(null);
@@ -197,12 +203,26 @@ export function Composer({
   };
 
   return (
+    <div className={cn("relative", className)}>
+      {/* What this message is for, as a strip tucked behind the top of the box (like replying in Claude). */}
+      {context && (
+        <div className="mx-3 -mb-4 flex items-center gap-2 rounded-t-[16px] bg-secondary px-4 pt-2 pb-6 text-[12.5px] shadow-[0_-4px_14px_-6px_rgb(0_0_0/0.12)] animate-in fade-in slide-in-from-bottom-2 duration-200">
+          <span className="min-w-0 flex-1 truncate text-muted-foreground">{context.label}</span>
+          <button
+            type="button"
+            aria-label="Cancel"
+            onClick={context.onClear}
+            className="-mr-1.5 inline-flex size-6 flex-none items-center justify-center rounded-md text-muted-foreground hover:bg-background/70 hover:text-foreground"
+          >
+            <Icon icon={Cancel01Icon} className="size-3.5" />
+          </button>
+        </div>
+      )}
     <div
       className={cn(
-        "rounded-[20px] bg-card ring-1 ring-border transition-[box-shadow] duration-150",
+        "relative rounded-[20px] bg-card ring-1 ring-border transition-[box-shadow] duration-150",
         "focus-within:ring-[color-mix(in_oklch,var(--border),var(--foreground)_18%)]",
         drag && "ring-2 ring-primary",
-        className,
       )}
       onClick={() => ref.current?.focus()}
       onDragOver={(e) => {
@@ -338,6 +358,7 @@ export function Composer({
         </div>
       </div>
       )}
+    </div>
     </div>
   );
 }

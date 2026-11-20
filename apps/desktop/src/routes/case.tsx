@@ -44,6 +44,8 @@ export function CaseRoute() {
   const [railOpen, setRailOpen] = useState<boolean | null>(null);
   const [tab, setTab] = useState<RailTab>("details");
   const [preview, setPreview] = useState<string | null>(null);
+  // "Ask for changes" on a plan: the next message from the box below goes to the plan.
+  const [planChange, setPlanChange] = useState<{ rowId: string; title: string } | null>(null);
   // The file viewer's width: drag its left edge. Remembered between visits.
   const [viewerW, setViewerW] = useState(() => {
     try {
@@ -85,6 +87,7 @@ export function CaseRoute() {
   useEffect(() => {
     setBrowserFull(false);
     setPreview(null);
+    setPlanChange(null);
   }, [id]);
 
   // When Reco starts a browser during this visit, show it full size; minimizing docks it.
@@ -237,7 +240,7 @@ export function CaseRoute() {
 
         <div className="pointer-events-none absolute inset-x-0 bottom-0 bg-gradient-to-t from-background via-background/70 to-transparent px-5 pt-10 pb-5 sm:px-6">
           <div className="pointer-events-auto mx-auto max-w-[720px]">
-            {pending.length > 0 && (
+            {pending.length > 0 && !planChange && (
               <button
                 type="button"
                 onClick={() => document.querySelector("[data-pending]")?.scrollIntoView({ behavior: "smooth", block: "center" })}
@@ -249,13 +252,24 @@ export function CaseRoute() {
               </button>
             )}
             <Composer
+              context={planChange ? { label: `Changing the plan · ${planChange.title}`, onClear: () => setPlanChange(null) } : null}
               minRows={1}
               model={c.model}
               onModel={(m) => api?.patchCase(c.id, { model: m }).catch((e) => toast.error(errorText(e)))}
               disabled={!api}
-              placeholder={c.running ? "Reco is working. Your message will be read next" : "Message Reco"}
+              placeholder={planChange ? "What should change in the plan?" : c.running ? "Reco is working. Your message will be read next" : "Message Reco"}
               onSubmit={async (text, files) => {
                 if (!api) return;
+                if (planChange) {
+                  try {
+                    await api.plan(c.id, planChange.rowId, false, undefined, text);
+                    setPlanChange(null);
+                    toast("Sent to Reco", { description: "It will update the plan and show it again." });
+                  } catch (e) {
+                    toast.error(errorText(e));
+                  }
+                  return;
+                }
                 try {
                   const up = files.length ? await api.upload(files, c.id) : [];
                   const r = await api.message(c.id, text, up.map((f) => f.id));
@@ -273,7 +287,7 @@ export function CaseRoute() {
       {/* Narrow windows: the viewer slides over the conversation instead of squeezing it. */}
       {preview && !wide && (
         <div className="absolute inset-y-0 right-0 z-30 flex w-[min(560px,92%)] flex-col bg-sidebar shadow-[-12px_0_40px_-12px_rgb(0_0_0/0.25)] animate-in fade-in slide-in-from-right-6 duration-300">
-          <SidePanel key={preview} id={preview} caseId={c.id} thread={data.thread} onClose={() => setPreview(null)} />
+          <SidePanel key={preview} id={preview} caseId={c.id} thread={data.thread} onClose={() => setPreview(null)} onAskChanges={(rowId, title) => setPlanChange({ rowId, title })} />
         </div>
       )}
       <aside
@@ -298,7 +312,7 @@ export function CaseRoute() {
             >
               <span className="absolute top-1/2 left-0.5 h-10 w-1 -translate-y-1/2 rounded-full bg-foreground/15 opacity-0 transition-opacity group-hover:opacity-100" />
             </div>
-            <SidePanel id={preview} caseId={c.id} thread={data.thread} onClose={() => setPreview(null)} />
+            <SidePanel id={preview} caseId={c.id} thread={data.thread} onClose={() => setPreview(null)} onAskChanges={(rowId, title) => setPlanChange({ rowId, title })} />
           </div>
         ) : (
           <div className="flex min-h-0 w-[300px] flex-1 flex-col">
@@ -467,10 +481,22 @@ function ThreadItem({
 }
 
 /** What the side panel shows: a plan ("plan:<row id>") or a file. */
-function SidePanel({ id, caseId, thread, onClose }: { id: string; caseId: string; thread: Row[]; onClose: () => void }) {
+function SidePanel({
+  id,
+  caseId,
+  thread,
+  onClose,
+  onAskChanges,
+}: {
+  id: string;
+  caseId: string;
+  thread: Row[];
+  onClose: () => void;
+  onAskChanges: (rowId: string, title: string) => void;
+}) {
   if (id.startsWith("plan:")) {
     const row = thread.find((r) => r.id === id.slice(5));
-    if (row?.type === "plan") return <PlanPanel caseId={caseId} row={row} onClose={onClose} />;
+    if (row?.type === "plan") return <PlanPanel caseId={caseId} row={row} onClose={onClose} onAskChanges={() => onAskChanges(row.id, row.title)} />;
     return null;
   }
   return <FileViewer fileId={id} onClose={onClose} />;

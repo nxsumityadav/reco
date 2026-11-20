@@ -1,4 +1,4 @@
-import { Add01Icon, ArrowRight01Icon, Cancel01Icon, DragDropVerticalIcon, Task01Icon, Tick02Icon } from "@hugeicons/core-free-icons";
+import { Add01Icon, ArrowRight01Icon, Cancel01Icon, DragDropVerticalIcon, PencilEdit02Icon, Task01Icon, Tick02Icon } from "@hugeicons/core-free-icons";
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
 import { Icon } from "@/components/icon";
@@ -36,11 +36,9 @@ export function PlanChip({ row, onOpen }: { row: Plan; onOpen: () => void }) {
  * The plan in the side panel. Nothing goes to a brand until you approve it. Edit a step by
  * clicking it, drag the handle to reorder, add or remove steps, or say what to change.
  */
-export function PlanPanel({ caseId, row, onClose }: { caseId: string; row: Plan; onClose: () => void }) {
+export function PlanPanel({ caseId, row, onClose, onAskChanges }: { caseId: string; row: Plan; onClose: () => void; onAskChanges: () => void }) {
   const { api } = useRunner();
   const [steps, setSteps] = useState(row.steps);
-  const [asking, setAsking] = useState(false);
-  const [note, setNote] = useState("");
   const [busy, setBusy] = useState(false);
   const [drag, setDrag] = useState<number | null>(null);
   const [over, setOver] = useState<number | null>(null);
@@ -53,8 +51,7 @@ export function PlanPanel({ caseId, row, onClose }: { caseId: string; row: Plan;
     if (!api || busy) return;
     setBusy(true);
     try {
-      await api.plan(caseId, row.id, approved, edited ? steps : undefined, approved ? undefined : note.trim() || undefined);
-      setAsking(false);
+      await api.plan(caseId, row.id, approved, edited ? steps : undefined);
       if (approved) toast("Plan approved", { description: "Reco will follow it and ask before anything goes out." });
     } catch (e) {
       toast.error(errorText(e));
@@ -172,32 +169,15 @@ export function PlanPanel({ caseId, row, onClose }: { caseId: string; row: Plan;
       </div>
 
       {pending && (
-        <div className="flex-none px-3 pb-3">
-          {asking && (
-            <textarea
-              autoFocus
-              value={note}
-              onChange={(e) => setNote(e.target.value)}
-              rows={2}
-              placeholder="What should change? e.g. Email the grievance officer first"
-              className="mb-2 block w-full resize-none rounded-xl bg-card p-3 text-[14px] leading-relaxed shadow-[0_0_0_1px_var(--border)] outline-none focus:ring-2 focus:ring-ring/40"
-            />
-          )}
-          <div className="flex items-center gap-2">
-            <Button className="h-10 flex-1 rounded-xl" disabled={busy || !steps.some((s) => s.trim())} onClick={() => void send(true)}>
-              <Icon icon={Tick02Icon} className="size-4" strokeWidth={2} />
-              {edited ? "Approve edited plan" : "Approve plan"}
-            </Button>
-            {asking ? (
-              <Button variant="secondary" className="h-10 rounded-xl" disabled={busy || !note.trim()} onClick={() => void send(false)}>
-                Send changes
-              </Button>
-            ) : (
-              <Button variant="ghost" className="h-10 rounded-xl text-muted-foreground" onClick={() => setAsking(true)}>
-                Ask for changes
-              </Button>
-            )}
-          </div>
+        <div className="flex flex-none items-center gap-2 px-3 pb-3">
+          <Button className="h-10 flex-1 rounded-xl" disabled={busy || !steps.some((s) => s.trim())} onClick={() => void send(true)}>
+            <Icon icon={Tick02Icon} className="size-4" strokeWidth={2} />
+            {edited ? "Approve edited plan" : "Approve plan"}
+          </Button>
+          <Button variant="secondary" className="h-10 flex-1 rounded-xl" onClick={onAskChanges}>
+            <Icon icon={PencilEdit02Icon} className="size-4" />
+            Ask for changes
+          </Button>
         </div>
       )}
     </div>

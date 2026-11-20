@@ -361,6 +361,14 @@ export class Runner {
       return { queued: this.enqueue(caseId, { resume: { answer, fileIds } }) };
     }
 
+    // Writing while a plan waits is a change request: Reco revises the plan.
+    const plan = thread.find((r) => r.type === "plan" && r.status === "pending");
+    if (plan) {
+      this.store.updateRow(caseId, plan.id, { status: "changes", note: text } as Partial<ThreadRow>);
+      this.emit({ type: "case", caseId });
+      return { queued: this.enqueue(caseId, { resume: { approved: false, args: { note: text } } }) };
+    }
+
     // Writing while an approval waits means "not this": decline it, then read the message.
     const approval = thread.find((r) => r.type === "approval" && r.status === "pending");
     if (approval) {
@@ -417,6 +425,8 @@ export class Runner {
   plan(caseId: string, rowId: string, approved: boolean, steps?: string[], note?: string) {
     const row = this.store.thread(caseId).find((r) => r.id === rowId);
     if (!row || row.type !== "plan" || row.status !== "pending") throw new Error("That plan was already decided");
+    // What the user asked for shows in the conversation like any other message.
+    if (!approved && note) this.store.push(caseId, { type: "user", text: note, fileIds: [] });
     const clean = steps?.map((s) => s.trim()).filter(Boolean);
     const edited = clean && JSON.stringify(clean) !== JSON.stringify(row.steps) ? clean : undefined;
     this.store.updateRow(caseId, rowId, { status: approved ? "approved" : "changes", ...(edited ? { steps: edited } : {}), ...(note ? { note } : {}) } as Partial<ThreadRow>);
