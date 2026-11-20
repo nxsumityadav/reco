@@ -88,3 +88,23 @@ test("choosing never to post publicly blocks posts in every mode", () => {
   }
   assert.equal(decide({ name: "twitter_post", effect: "public_post" }, { ...base, mode: "auto", publicPosts: true }).kind, "allow");
 });
+
+test("outgoing messages that phish, impersonate or threaten are blocked in every mode", () => {
+  const send = (body: string, mode: "ask" | "auto_private" | "auto" = "auto") =>
+    decide({ name: "GMAIL_SEND_EMAIL", effect: "private_send", recipients: ["support@flipkart.com"], text: body }, { ...base, mode });
+  assert.equal(send("Please share your OTP and card number to process the refund.").kind, "deny");
+  assert.equal(send("This is the Flipkart support team. Your refund is on hold.").kind, "deny");
+  assert.equal(send("Your account is suspended. Click here to verify: https://evil.example/login").kind, "deny");
+  assert.equal(send("Pay up or else we will leak your address.").kind, "deny");
+  // A firm, honest complaint goes through (subject to the usual approval rules).
+  assert.equal(send("Hello, I'm writing on behalf of Asha about order OD123. The TV panel failed in warranty; please arrange a repair.").kind, "allow");
+});
+
+test("Reco never types card numbers, Aadhaar or PAN into a web page", () => {
+  const fill = (value: string) => decide({ name: "browser_fill", effect: "read", text: value }, base);
+  assert.equal(fill("4111 1111 1111 1111").kind, "deny");
+  assert.equal(fill("2345 6789 0123").kind, "deny");
+  assert.equal(fill("ABCDE1234F").kind, "deny");
+  assert.equal(fill("Asha Rao").kind, "allow");
+  assert.equal(fill("9876543210").kind, "allow"); // a phone number is fine
+});

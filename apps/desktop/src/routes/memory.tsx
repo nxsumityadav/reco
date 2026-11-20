@@ -1,7 +1,9 @@
-import { Add01Icon, Clock01Icon, Delete02Icon } from "@hugeicons/core-free-icons";
+import { Add01Icon, Clock01Icon, Delete02Icon, MoreHorizontalIcon, RefreshIcon } from "@hugeicons/core-free-icons";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
+import { ConfirmDialog } from "@/components/confirm-dialog";
 import { DocEditor } from "@/components/doc-editor";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Icon } from "@/components/icon";
 import { Logo } from "@/components/reco";
 import { Button } from "@/components/ui/button";
@@ -31,6 +33,7 @@ export function MemoryRoute() {
   const [files, setFiles] = useState<MemFile[]>([]);
   const [log, setLog] = useState<{ at: string; path: string; by: string }[]>([]);
   const [view, setView] = useState<View>({ kind: "file", path: "MEMORY.md" });
+  const [confirm, setConfirm] = useState<"regenerate" | "delete" | null>(null);
   const [saved, setSaved] = useState(true);
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
 
@@ -107,6 +110,49 @@ export function MemoryRoute() {
             </TooltipTrigger>
             <TooltipContent>New memory</TooltipContent>
           </Tooltip>
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button variant="ghost" size="icon-sm" className="text-muted-foreground" aria-label="More">
+                <Icon icon={MoreHorizontalIcon} />
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end" className="w-56">
+              <DropdownMenuItem onSelect={() => setConfirm("regenerate")}>
+                <Icon icon={RefreshIcon} />
+                Regenerate memories
+              </DropdownMenuItem>
+              <DropdownMenuItem variant="destructive" onSelect={() => setConfirm("delete")}>
+                <Icon icon={Delete02Icon} />
+                Delete all memories
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
+          <ConfirmDialog
+            open={confirm === "regenerate"}
+            title="Regenerate all memories?"
+            body="Reco clears its memory and rebuilds it from your profile and what it learned in each case. Notes you wrote yourself will be gone. This takes a minute."
+            confirm="Regenerate"
+            onConfirm={async () => {
+              await api?.regenerateMemory();
+              toast("Rebuilding memory", { description: "It fills in as Reco reads your cases." });
+              setTimeout(() => void load(), 1500);
+            }}
+            onClose={() => setConfirm(null)}
+          />
+          <ConfirmDialog
+            open={confirm === "delete"}
+            title="Delete all memories?"
+            body="Every memory file goes, including what Reco learned about you and the brands. Your cases stay. This can't be undone."
+            confirm="Delete all"
+            destructive
+            onConfirm={async () => {
+              await api?.wipeMemory();
+              await load();
+              setView({ kind: "file", path: "MEMORY.md" });
+              toast("All memories deleted");
+            }}
+            onClose={() => setConfirm(null)}
+          />
         </div>
         <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-3">
           {Object.entries(groups).map(([dir, list]) => (

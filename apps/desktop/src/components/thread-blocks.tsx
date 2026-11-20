@@ -205,10 +205,10 @@ export function ArtifactCard({ row, onOpen }: { row: Extract<Row, { type: "artif
       <button
         type="button"
         onClick={onOpen}
-        className="lift group flex w-full items-center gap-3 rounded-2xl bg-card p-3 text-left ring-1 ring-border/70"
+        className="lift group flex w-full items-center gap-3 rounded-card bg-card p-3 text-left ring-1 ring-border/70"
       >
-        <span className="inline-flex size-10 flex-none items-center justify-center">
-          <FileTypeIcon kind="doc" className="h-9 w-[27px]" />
+        <span className="inline-flex size-10 flex-none items-center justify-center rounded-inner bg-secondary/60">
+          <FileTypeIcon kind="doc" className="h-7 w-[21px]" />
         </span>
         <span className="min-w-0 flex-1 leading-tight">
           <span className="block truncate text-[14px] font-medium">{row.name}</span>
@@ -381,7 +381,7 @@ export function HandoffCard({ caseId, row }: { caseId: string; row: Extract<Row,
   const pending = row.status === "pending";
   return (
     <div className="pl-9">
-      <div className="rounded-2xl bg-card p-4 ring-1 ring-border/70">
+      <div className="rounded-card bg-card p-4 ring-1 ring-border/70">
         <div className="text-[14px] font-medium">{pending ? "Your turn in the browser" : "You finished in the browser"}</div>
         <p className="mt-1 text-[13px] text-muted-foreground">{row.reason}</p>
         {pending && (

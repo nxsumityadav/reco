@@ -1,7 +1,7 @@
 import type { FileMeta } from "@/lib/runner";
 import { cn } from "@/lib/utils";
 
-type Kind = FileMeta["kind"] | "text";
+type Kind = FileMeta["kind"] | "text" | "plan";
 
 /** Colors and marks per kind, in the spirit of Google Drive and ChatGPT file chips. */
 const STYLE: Record<Kind, { bg: string; fold: string }> = {
@@ -12,6 +12,7 @@ const STYLE: Record<Kind, { bg: string; fold: string }> = {
   post: { bg: "#1D1D1F", fold: "#8E8E93" },
   form: { bg: "#0F9FA6", fold: "#90D5D8" },
   text: { bg: "#8A8F98", fold: "#C9CCD1" },
+  plan: { bg: "#6E56F5", fold: "#B9ADFB" },
 };
 
 /** The mark drawn on the page: a word for PDF, a small glyph for the rest. */
@@ -54,6 +55,13 @@ function Mark({ kind }: { kind: Kind }) {
           <rect x="5.5" y="20.6" width="13" height="3.6" rx="1.2" />
         </g>
       );
+    case "plan":
+      return (
+        <g fill="none" stroke="#fff" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
+          <path d="m5.6 15.6 1.2 1.2 2.1-2.2M5.6 21.1l1.2 1.2 2.1-2.2" />
+          <path d="M11.2 16h7M11.2 21.5h7" />
+        </g>
+      );
     default:
       return (
         <g stroke="#fff" strokeWidth="1.6" strokeLinecap="round">
@@ -64,7 +72,7 @@ function Mark({ kind }: { kind: Kind }) {
 }
 
 /** A colored page with a folded corner. Size it with `className` (it keeps a 3:4 ratio). */
-export function FileTypeIcon({ kind, name, className }: { kind?: FileMeta["kind"]; name?: string; className?: string }) {
+export function FileTypeIcon({ kind, name, className }: { kind?: FileMeta["kind"] | "plan"; name?: string; className?: string }) {
   const k: Kind = kind ?? guessKind(name);
   const s = STYLE[k];
   return (

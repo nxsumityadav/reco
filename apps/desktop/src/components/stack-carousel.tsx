@@ -85,7 +85,7 @@ export function StackCarousel<T extends { id: string }>({
           <div
             key={i}
             aria-hidden
-            className="absolute inset-x-0 top-0 rounded-[22px] bg-secondary transition-all duration-300"
+            className="absolute inset-x-0 top-0 rounded-card bg-secondary transition-all duration-300"
             style={{
               bottom: (behind - i - 1) * 8,
               transform: `scaleX(${1 - (i + 1) * 0.04})`,
@@ -97,7 +97,7 @@ export function StackCarousel<T extends { id: string }>({
         <div
           key={items[cur].id}
           className={cn(
-            "relative z-10 rounded-[22px] bg-secondary/70 p-4 backdrop-blur-sm animate-in fade-in duration-300 sm:p-5",
+            "relative z-10 rounded-card bg-secondary/70 p-4 backdrop-blur-sm animate-in fade-in duration-300 sm:p-5",
             dir > 0 ? "slide-in-from-right-6" : "slide-in-from-left-6",
           )}
         >

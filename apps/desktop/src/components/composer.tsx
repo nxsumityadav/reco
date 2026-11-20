@@ -130,7 +130,10 @@ export function Composer({
   onModel,
   disabled,
   context,
+  drawer,
 }: {
+  /** Something shown in the strip behind the top of the box when there's no context (e.g. the active plan). */
+  drawer?: React.ReactNode;
   /** A tag above the box saying what this message is for (e.g. changing the plan). Focuses the box. */
   context?: { label: string; onClear: () => void } | null;
   placeholder: string;
@@ -205,6 +208,11 @@ export function Composer({
   return (
     <div className={cn("relative", className)}>
       {/* What this message is for, as a strip tucked behind the top of the box (like replying in Claude). */}
+      {!context && drawer && (
+        <div className="mx-3 -mb-4 rounded-t-[16px] bg-secondary pb-4 shadow-[0_-4px_14px_-6px_rgb(0_0_0/0.12)] animate-in fade-in slide-in-from-bottom-2 duration-200">
+          {drawer}
+        </div>
+      )}
       {context && (
         <div className="mx-3 -mb-4 flex items-center gap-2 rounded-t-[16px] bg-secondary px-4 pt-2 pb-6 text-[12.5px] shadow-[0_-4px_14px_-6px_rgb(0_0_0/0.12)] animate-in fade-in slide-in-from-bottom-2 duration-200">
           <span className="min-w-0 flex-1 truncate text-muted-foreground">{context.label}</span>
@@ -220,7 +228,7 @@ export function Composer({
       )}
     <div
       className={cn(
-        "relative rounded-[20px] bg-card ring-1 ring-border transition-[box-shadow] duration-150",
+        "relative rounded-card bg-card ring-1 ring-border transition-[box-shadow] duration-150",
         "focus-within:ring-[color-mix(in_oklch,var(--border),var(--foreground)_18%)]",
         drag && "ring-2 ring-primary",
       )}

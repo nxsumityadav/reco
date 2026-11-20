@@ -40,6 +40,13 @@ export function createServer(opts: { store: Store; runner: () => Runner; token: 
     }),
   );
 
+  // Delete all data (cases, files, memory, history); keeps the profile and keys.
+  app.post("/data/wipe", (c) => {
+    store.wipeData();
+    listeners.forEach((l) => l({ type: "state" }));
+    return c.json({ ok: true });
+  });
+
   // Delete account and data. The app restarts the runner right after, so no in-memory state survives.
   app.delete("/all", (c) => {
     store.wipe();
@@ -166,6 +173,15 @@ export function createServer(opts: { store: Store; runner: () => Runner; token: 
   app.put("/memory", async (c) => {
     const { path, content } = await c.req.json<{ path: string; content: string }>();
     store.writeMemory(path, content, "user");
+    return c.json({ ok: true });
+  });
+  app.post("/memory/wipe", (c) => {
+    store.wipeMemory();
+    listeners.forEach((l) => l({ type: "state" }));
+    return c.json({ ok: true });
+  });
+  app.post("/memory/regenerate", (c) => {
+    void opts.runner().regenerateMemory();
     return c.json({ ok: true });
   });
   app.delete("/memory", async (c) => {

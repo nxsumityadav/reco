@@ -35,6 +35,30 @@ const script = [
   // A third case: the user replies instead of answering.
   { tool_calls: [{ id: "q3", type: "function", function: { name: "ask_user", arguments: JSON.stringify({ question: "Refund or replacement?", options: ["Refund", "Replacement"] }) } }] },
   { content: "A replacement it is. I'll ask Croma for one." },
+  // A fourth case: a plan, approved, worked through to the end.
+  {
+    tool_calls: [
+      {
+        id: "p1",
+        type: "function",
+        function: {
+          name: "propose_plan",
+          arguments: JSON.stringify({
+            title: "Get a refund for the double charge",
+            plan: "## Goal\nRefund the duplicate ₹999 charge.\n\n## Approach\n1. Email support.\n2. Confirm the refund.",
+            steps: ["Email Swiggy support", "Confirm the refund"],
+          }),
+        },
+      },
+    ],
+  },
+  {
+    tool_calls: [
+      { id: "s1", type: "function", function: { name: "plan_step", arguments: JSON.stringify({ step: 1, status: "done" }) } },
+      { id: "s2", type: "function", function: { name: "plan_step", arguments: JSON.stringify({ step: 2, status: "done" }) } },
+    ],
+  },
+  { content: "Both steps are done. Can you confirm the refund reached you?" },
 ];
 
 function chatReply(i: number) {
@@ -252,4 +276,37 @@ test("replying instead of answering hides the questions and the agent reads the 
   const q = done.thread.find((r: { type: string }) => r.type === "question");
   assert.equal(q.status, "skipped");
   assert.match(JSON.stringify(seen[seen.length - 1]), /They wrote instead:\) Just get me a new one/);
+});
+
+test("a plan is approved, worked through step by step, and every run sees its progress", async () => {
+  const created = await api("/cases", { method: "POST", body: JSON.stringify({ text: "Swiggy charged me twice for one order" }) });
+  const id = created.id as string;
+  const proposed = await until(
+    () => api(`/cases/${id}`),
+    (v) => v.thread.some((r: { type: string; status: string }) => r.type === "plan" && r.status === "pending") && !v.case.running,
+  );
+  const plan = proposed.thread.find((r: { type: string }) => r.type === "plan");
+  assert.deepEqual(plan.steps, ["Email Swiggy support", "Confirm the refund"]);
+  assert.deepEqual(plan.progress, ["todo", "todo"]);
+  assert.match(plan.plan, /## Goal/);
+
+  await api(`/cases/${id}/rows/${plan.id}/plan`, { method: "POST", body: JSON.stringify({ approved: true }) });
+  const done = await until(
+    () => api(`/cases/${id}`),
+    (v) => v.thread.some((r: { type: string }) => r.type === "agent") && !v.case.running,
+  );
+  const after = done.thread.find((r: { type: string }) => r.type === "plan");
+  assert.equal(after.status, "approved");
+  assert.deepEqual(after.progress, ["done", "done"]);
+  // Right after approval the agent got the plan to follow...
+  assert.match(JSON.stringify(seen[seen.length - 1]), /approved the plan/);
+  // ...and every later run (a check-in or a new message) sees it with each step's progress.
+  await api(`/cases/${id}/messages`, { method: "POST", body: JSON.stringify({ text: "Any update?" }) });
+  await until(
+    () => api(`/cases/${id}`),
+    (v) => v.thread.filter((r: { type: string }) => r.type === "agent").length >= 2 && !v.case.running,
+  );
+  const brief = JSON.stringify(seen[seen.length - 1]);
+  assert.match(brief, /Active plan \(approved\): Get a refund for the double charge/);
+  assert.match(brief, /1\. \[done\] Email Swiggy support/);
 });

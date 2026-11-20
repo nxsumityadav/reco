@@ -104,20 +104,20 @@ export function FileViewer({ fileId, onClose }: { fileId: string; onClose: () =>
 
       <div className="min-h-0 flex-1 overflow-y-auto px-3 pb-3">
         {gone ? (
-          <div className="flex h-full flex-col items-center justify-center gap-1 rounded-2xl bg-card/60 p-8 text-center">
+          <div className="flex h-full flex-col items-center justify-center gap-1 rounded-card bg-card/60 p-8 text-center">
             <div className="text-[14px] font-medium">This file isn't on this Mac any more</div>
             <div className="text-[13px] text-muted-foreground">It may have been deleted with its case. Ask Reco to make it again.</div>
           </div>
         ) : !file ? (
-          <div className="h-full animate-pulse rounded-2xl bg-card/60" />
+          <div className="h-full animate-pulse rounded-card bg-card/60" />
         ) : api && file.kind === "pdf" && file.origin === "you" ? (
-          <iframe title={file.name} src={api.rawUrl(file.id)} className="h-full min-h-[70svh] w-full rounded-2xl border-0 bg-white" />
+          <iframe title={file.name} src={api.rawUrl(file.id)} className="h-full min-h-[70svh] w-full rounded-card border-0 bg-white" />
         ) : api && file.kind === "image" ? (
-          <div className="flex h-full items-start justify-center rounded-2xl bg-card p-4">
+          <div className="flex h-full items-start justify-center rounded-card bg-card p-4">
             <img src={api.rawUrl(file.id)} alt={file.name} className="max-h-full rounded-xl object-contain" />
           </div>
         ) : (
-          <article className="min-h-full rounded-2xl bg-card px-7 py-7 shadow-[0_0_0_1px_var(--border)] sm:px-9">
+          <article className="min-h-full rounded-card bg-card px-7 py-7 shadow-[0_0_0_1px_var(--border)] sm:px-9">
             {file.origin === "reco" ? (
               <Markdown className="text-[14.5px]">{file.text}</Markdown>
             ) : (

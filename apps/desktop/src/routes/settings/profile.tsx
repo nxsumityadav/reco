@@ -4,9 +4,7 @@ import { useEffect, useState } from "react";
 import { toast } from "sonner";
 import { Icon } from "@/components/icon";
 import { PlacePicker } from "@/components/place-picker";
-import { useNavigate } from "react-router";
 import { Button } from "@/components/ui/button";
-import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
@@ -40,8 +38,6 @@ export function ProfileSettings() {
   const [vault, setVault] = useState<Record<string, string>>({});
   const [masked, setMasked] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
-  const [confirm, setConfirm] = useState(false);
-  const navigate = useNavigate();
 
   useEffect(() => {
     if (!p) return;
@@ -129,47 +125,6 @@ export function ProfileSettings() {
           </div>
         </form>
       </Section>
-      <div className="flex justify-center pt-10">
-        <Button variant="ghost" className="text-destructive hover:bg-destructive/10 hover:text-destructive" onClick={() => setConfirm(true)}>
-          Delete account and data
-        </Button>
-      </div>
-      <Dialog open={confirm} onOpenChange={setConfirm}>
-        <DialogContent className="gap-0 p-0 sm:max-w-[420px]" showCloseButton={false}>
-          <div className="p-6">
-            <DialogTitle className="text-[16px] font-medium">Delete everything?</DialogTitle>
-            <DialogDescription className="mt-2 text-[13px] leading-relaxed">
-              Every case, file and memory on this Mac, plus your saved keys and private details. Emails and posts already sent stay where they are. This can't be undone.
-            </DialogDescription>
-            <div className="mt-6 flex justify-end gap-2">
-              <Button variant="ghost" onClick={() => setConfirm(false)}>
-                Cancel
-              </Button>
-              <Button
-                className="bg-destructive text-white hover:bg-[color-mix(in_oklch,var(--destructive),black_10%)]"
-                disabled={busy}
-                onClick={async () => {
-                  setBusy(true);
-                  try {
-                    await api?.deleteAll();
-                    if (isTauri) await invoke("delete_all_keys");
-                    await reload();
-                    setConfirm(false);
-                    navigate("/welcome", { replace: true });
-                    toast("Everything was deleted");
-                  } catch (err) {
-                    toast.error(errorText(err));
-                  } finally {
-                    setBusy(false);
-                  }
-                }}
-              >
-                Delete everything
-              </Button>
-            </div>
-          </div>
-        </DialogContent>
-      </Dialog>
     </>
   );
 }

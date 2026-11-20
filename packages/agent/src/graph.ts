@@ -1,6 +1,7 @@
 import type { BaseChatModel } from "@langchain/core/language_models/chat_models";
 import { AIMessage, SystemMessage, ToolMessage, type BaseMessage } from "@langchain/core/messages";
 import { Annotation, END, interrupt, MessagesAnnotation, START, StateGraph, type BaseCheckpointSaver } from "@langchain/langgraph";
+import { outgoingText } from "./guard";
 import { decide, type Decision, type ToolCallInfo } from "./policy";
 import { systemPrompt, untrusted } from "./prompt";
 import type { Services } from "./services";
@@ -84,7 +85,7 @@ export function buildCaseGraph(o: BuildOptions) {
       memoryIndex: index,
       memoryFiles: rest,
       pastCases: past,
-      caseBrief: `${record.title} — ${record.brand} (${record.kind}), stage ${record.stage}.\nOrder: ${record.orderRef ?? "unknown"}\nApproved recipients: ${record.allowedRecipients.join(", ") || "none yet"}\n\n${safeBrief}\n\nFiles:\n${fileText}`,
+      caseBrief: `${record.title} — ${record.brand} (${record.kind}), stage ${record.stage}.\nOrder: ${record.orderRef ?? "unknown"}\nApproved recipients: ${record.allowedRecipients.join(", ") || "none yet"}${record.activePlan ? `\n\n${record.activePlan}` : ""}\n\n${safeBrief}\n\nFiles:\n${fileText}`,
       tools: o.tools.map((t) => t.tool.name),
       vaultFields: o.vault ? await o.vault.available() : [],
     });
@@ -126,7 +127,13 @@ export function buildCaseGraph(o: BuildOptions) {
     const planned: Planned[] = calls.map((c) => {
       const g = byName.get(c.name);
       if (!g) return { id: c.id!, name: c.name, args: c.args, d: { kind: "deny", reason: "Unknown tool." } };
-      const info: ToolCallInfo = { name: c.name, effect: g.effect, ...g.target?.(c.args), taintedArgs: tainted && g.effect !== "read" && g.effect !== "draft" };
+      const info: ToolCallInfo = {
+        name: c.name,
+        effect: g.effect,
+        ...g.target?.(c.args),
+        taintedArgs: tainted && g.effect !== "read" && g.effect !== "draft",
+        text: outgoingText(c.args),
+      };
       const d = decide(info, {
         mode: settings.mode,
         paused: settings.paused,

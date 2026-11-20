@@ -283,7 +283,7 @@ export function OnboardingRoute() {
                         onClick={() => setPicked((p) => ({ ...p, [slot.key]: c.id }))}
                         onKeyDown={(e) => (e.key === "Enter" || e.key === " ") && setPicked((p) => ({ ...p, [slot.key]: c.id }))}
                         className={cn(
-                          "flex cursor-pointer flex-col items-start gap-4 rounded-[20px] bg-card p-5 transition-colors",
+                          "flex cursor-pointer flex-col items-start gap-4 rounded-card bg-card p-5 transition-colors",
                           sel ? "ring-2 ring-primary" : "ring-1 ring-border/60 hover:bg-accent/40",
                         )}
                       >
@@ -437,7 +437,7 @@ export function OnboardingRoute() {
 
         {step === "done" && (
           <div className="flex flex-col items-center text-center">
-            <span className="pop grad-accent inline-flex size-16 items-center justify-center rounded-[20px]">
+            <span className="pop grad-accent inline-flex size-16 items-center justify-center rounded-card">
               <Icon icon={Tick02Icon} className="size-7" strokeWidth={2.2} />
             </span>
             <div className="mt-7 font-serif text-[34px] leading-tight font-medium tracking-[-0.01em]">
@@ -541,7 +541,7 @@ function RunCard({
       aria-checked={selected}
       onClick={onClick}
       className={cn(
-        "flex flex-col items-start gap-4 rounded-[20px] bg-card p-5 text-left transition-colors",
+        "flex flex-col items-start gap-4 rounded-card bg-card p-5 text-left transition-colors",
         selected ? "ring-2 ring-primary" : "ring-1 ring-border/60 hover:bg-accent/40",
       )}
     >

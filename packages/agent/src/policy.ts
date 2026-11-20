@@ -6,6 +6,8 @@
  * run in code, outside the model, on every call.
  */
 
+import { screenOutgoing, sensitiveValue } from "./guard";
+
 export type AutonomyMode = "ask" | "auto_private" | "auto";
 
 /** What a tool can do to the world. Assigned per tool by us, never by the model. */
@@ -52,6 +54,8 @@ export interface ToolCallInfo {
   url?: string;
   /** True when the arguments were built from untrusted content (brand reply, web page). */
   taintedArgs?: boolean;
+  /** The text this call would send or type (message body, post, field value). */
+  text?: string;
 }
 
 export const LIMITS = {
@@ -83,6 +87,16 @@ function recipientAllowed(r: string, allowed: string[]): boolean {
 }
 
 export function decide(call: ToolCallInfo, ctx: PolicyContext): Decision {
+  // Content guards run first, for every tool, in every mode: no setting turns them off.
+  if (["private_send", "public_post", "form_submit"].includes(call.effect)) {
+    const bad = screenOutgoing(call.text);
+    if (bad) return { kind: "deny", reason: bad };
+  }
+  if (call.name === "browser_fill") {
+    const secret = sensitiveValue(call.text);
+    if (secret) return { kind: "deny", reason: `Reco never types ${secret} into a web page. Hand this field to the user.` };
+  }
+
   // Reading and drafting never leave the user's account, so they always run.
   if (call.effect === "read" || call.effect === "draft") return { kind: "allow" };
 

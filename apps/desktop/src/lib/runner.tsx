@@ -181,6 +181,9 @@ export class Api {
   memory = () => this.req<{ files: { path: string; content: string }[]; log: { at: string; path: string; by: string }[] }>("/memory");
   saveMemory = (path: string, content: string) => this.req("/memory", { method: "PUT", body: JSON.stringify({ path, content }) });
   deleteMemory = (path: string) => this.req(`/memory?path=${encodeURIComponent(path)}`, { method: "DELETE" });
+  wipeMemory = () => this.req("/memory/wipe", { method: "POST" });
+  regenerateMemory = () => this.req("/memory/regenerate", { method: "POST" });
+  wipeData = () => this.req("/data/wipe", { method: "POST" });
   deleteAll = () => this.req("/all", { method: "DELETE" });
   /** Finish onboarding: saves the answers and writes them to memory. Returns the memory files written. */
   onboard = (body: { profile: Settings["profile"]; prefs: Prefs; mode: Settings["mode"] }) =>

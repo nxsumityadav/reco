@@ -1,7 +1,9 @@
-import { ArrowRight01Icon, Cancel01Icon, Loading03Icon, PencilEdit02Icon, Task01Icon, Tick02Icon } from "@hugeicons/core-free-icons";
+import { ArrowRight01Icon, Cancel01Icon, PencilEdit02Icon, Tick02Icon } from "@hugeicons/core-free-icons";
 import { useMemo, useState } from "react";
 import { toast } from "sonner";
 import { DocEditor } from "@/components/doc-editor";
+import { SparkSpinner, shimmerText } from "@/components/spark-spinner";
+import { FileTypeIcon } from "@/components/file-type-icon";
 import { Icon } from "@/components/icon";
 import { Button } from "@/components/ui/button";
 import { errorText } from "@/lib/native";
@@ -18,15 +20,14 @@ const statusText = (row: Plan) => {
   if (row.status !== "approved") return "Plan";
   const total = row.steps?.length ?? 0;
   const done = row.progress?.filter((p) => p === "done" || p === "skipped").length ?? 0;
-  if (!total) return "Plan · approved";
-  return done === total ? "Plan · all steps done" : `Plan · ${done} of ${total} done`;
+  return total && done === total ? "Plan · done" : "Plan · in progress";
 };
 
 /** The plan's to-do steps, ticked off as Reco works, like Claude's task list. */
 function Steps({ row }: { row: Plan }) {
   if (!row.steps?.length) return null;
   return (
-    <div className="mb-3 rounded-2xl bg-card px-5 py-4 shadow-[0_0_0_1px_var(--border)]">
+    <div className="mb-3 rounded-card bg-card px-5 py-4 shadow-[0_0_0_1px_var(--border)]">
       <div className="mb-2.5 text-[12px] font-medium text-muted-foreground">Steps</div>
       <ol className="grid gap-2">
         {row.steps.map((s, i) => {
@@ -35,16 +36,16 @@ function Steps({ row }: { row: Plan }) {
             <li key={i} className="flex items-start gap-2.5 text-[13.5px] leading-snug">
               <span className="mt-px inline-flex size-[18px] flex-none items-center justify-center">
                 {p === "done" ? (
-                  <span className="inline-flex size-[18px] items-center justify-center rounded-full bg-primary text-primary-foreground animate-in zoom-in-50 duration-200">
+                  <span className="inline-flex size-[18px] items-center justify-center rounded-full bg-success text-white animate-in zoom-in-50 duration-200">
                     <Icon icon={Tick02Icon} className="size-3" strokeWidth={2.6} />
                   </span>
                 ) : p === "doing" ? (
-                  <Icon icon={Loading03Icon} className="size-4 animate-spin text-primary" />
+                  <SparkSpinner />
                 ) : (
                   <span className={cn("size-[15px] rounded-full", p === "skipped" ? "bg-muted-foreground/25" : "shadow-[inset_0_0_0_1.5px_color-mix(in_oklch,var(--foreground)_25%,transparent)]")} />
                 )}
               </span>
-              <span className={cn(p === "done" && "text-muted-foreground", p === "skipped" && "text-muted-foreground line-through", p === "doing" && "font-medium")}>{s}</span>
+              <span className={cn(p === "done" && "text-muted-foreground", p === "skipped" && "text-muted-foreground line-through", p === "doing" && cn("font-medium", shimmerText))}>{s}</span>
             </li>
           );
         })}
@@ -55,15 +56,14 @@ function Steps({ row }: { row: Plan }) {
 
 /** In the conversation: a compact card that opens the plan in the side panel. */
 export function PlanChip({ row, onOpen }: { row: Plan; onOpen: () => void }) {
-  const pending = row.status === "pending";
   return (
     <button
       type="button"
       onClick={onOpen}
-      className="lift group flex w-full items-center gap-3 rounded-2xl bg-card p-3 text-left ring-1 ring-border/70"
+      className="lift group flex w-full items-center gap-3 rounded-card bg-card p-3 text-left ring-1 ring-border/70"
     >
-      <span className={cn("inline-flex size-10 flex-none items-center justify-center rounded-xl", pending ? "grad-accent" : "bg-secondary text-foreground")}>
-        <Icon icon={Task01Icon} className="size-[18px]" />
+      <span className="inline-flex size-10 flex-none items-center justify-center rounded-inner bg-secondary/60">
+        <FileTypeIcon kind="plan" className="h-7 w-[21px]" />
       </span>
       <span className="min-w-0 flex-1 leading-tight">
         <span className="block truncate text-[14px] font-medium">{row.title}</span>
@@ -103,9 +103,7 @@ export function PlanPanel({ caseId, row, onClose, onAskChanges }: { caseId: stri
   return (
     <div className="flex h-full min-h-0 flex-col">
       <div className="flex h-14 flex-none items-center gap-3 pr-2 pl-4">
-        <span className={cn("inline-flex size-7 flex-none items-center justify-center rounded-lg", pending ? "grad-accent" : "bg-secondary")}>
-          <Icon icon={Task01Icon} className="size-4" />
-        </span>
+        <FileTypeIcon kind="plan" className="h-7 w-[21px]" />
         <div className="min-w-0 flex-1 leading-tight">
           <div className="truncate text-[13px] font-medium">{row.title}</div>
           <div className="text-[11px] text-muted-foreground">{statusText(row)}</div>
@@ -117,7 +115,7 @@ export function PlanPanel({ caseId, row, onClose, onAskChanges }: { caseId: stri
 
       <div className="min-h-0 flex-1 overflow-y-auto px-3 pb-3">
         <Steps row={row} />
-        <article className="min-h-full rounded-2xl bg-card px-7 py-6 shadow-[0_0_0_1px_var(--border)] sm:px-8">
+        <article className="min-h-full rounded-card bg-card px-7 py-6 shadow-[0_0_0_1px_var(--border)] sm:px-8">
           <div className="mb-4 font-serif text-[22px] leading-tight font-medium tracking-[-0.01em]">{row.title}</div>
           <DocEditor key={row.id} value={original} onChange={setDraft} editable={pending} placeholder="Write the plan…" className="plan-doc text-[14.5px]" />
           {!pending && row.note && <p className="mt-5 text-[13px] text-muted-foreground">You asked: {row.note}</p>}

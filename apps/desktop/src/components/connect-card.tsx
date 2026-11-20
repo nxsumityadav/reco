@@ -63,9 +63,9 @@ export function ConnectCard({ caseId, row }: { caseId: string; row: Connect }) {
   };
 
   return (
-    <div className="rounded-[22px] bg-secondary/70 p-4 sm:p-5">
+    <div className="rounded-card bg-secondary/70 p-3 pr-4">
       <div className="flex items-center gap-3">
-        <BrandLogo id={app.logo} name={app.name} className="size-10 rounded-xl" />
+        <BrandLogo id={app.logo} name={app.name} className="size-10 rounded-inner" />
         <div className="min-w-0 flex-1 leading-tight">
           <div className="text-[15px] font-medium">{pending ? `Connect ${app.name}` : row.status === "connected" ? `${app.name} connected` : `${app.name} not connected`}</div>
           {row.reason && <div className="mt-1 text-[13px] text-muted-foreground">{row.reason}</div>}

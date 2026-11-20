@@ -8,6 +8,7 @@ import {
   PlayIcon,
   SidebarRightIcon,
   Tick02Icon,
+  ArrowUp01Icon,
 } from "@hugeicons/core-free-icons";
 import { createContext, useContext, useEffect, useMemo, useRef, useState } from "react";
 import ReactMarkdown, { type Components } from "react-markdown";
@@ -22,6 +23,7 @@ import { BrandLogo, KindTile, Logo, StatusLabel } from "@/components/reco";
 import { Segmented } from "@/components/segmented";
 import { ConnectCard } from "@/components/connect-card";
 import { PlanChip, PlanPanel } from "@/components/plan-card";
+import { SparkSpinner, shimmerText } from "@/components/spark-spinner";
 import { StackCarousel } from "@/components/stack-carousel";
 import { ArtifactCard, BrowserCard, BrowserDocked, BrowserFull, HandoffCard, QuestionCard, ToolsBlock } from "@/components/thread-blocks";
 import { Button } from "@/components/ui/button";
@@ -147,6 +149,13 @@ export function CaseRoute() {
     if (f) setPreview(f.id);
     else if (s.url) void openExternal(s.url);
   };
+  // The approved plan Reco is working through, until every step is done.
+  const activePlan = (() => {
+    const p = [...data.thread].reverse().find((r): r is Extract<Row, { type: "plan" }> => r.type === "plan" && r.status === "approved");
+    if (!p?.steps?.length) return null;
+    const left = p.steps.some((_, i) => !["done", "skipped"].includes(p.progress?.[i] ?? "todo"));
+    return left ? p : null;
+  })();
   const pending = data.thread.filter((r) => (r.type === "approval" || r.type === "question" || r.type === "handoff" || r.type === "plan" || r.type === "connect") && r.status === "pending");
   const lastTools = data.thread.findLast((r) => r.type === "tools") as Extract<Row, { type: "tools" }> | undefined;
   const showWorking = c.running && !lastTools?.steps.some((s) => s.running);
@@ -252,6 +261,7 @@ export function CaseRoute() {
               </button>
             )}
             <Composer
+              drawer={activePlan && <ActivePlan row={activePlan} working={!!c.running} />}
               context={planChange ? { label: `Changing the plan · ${planChange.title}`, onClear: () => setPlanChange(null) } : null}
               minRows={1}
               model={c.model}
@@ -407,7 +417,7 @@ function ThreadItem({
               })}
             </div>
           )}
-          <div className="selectable max-w-[85%] rounded-2xl bg-secondary px-4 py-2.5 text-[15px] leading-relaxed whitespace-pre-wrap text-secondary-foreground">{row.text}</div>
+          <div className="selectable max-w-[85%] rounded-card bg-secondary px-4 py-2.5 text-[15px] leading-relaxed whitespace-pre-wrap text-secondary-foreground">{row.text}</div>
         </div>
       );
     case "agent":
@@ -423,9 +433,9 @@ function ThreadItem({
                     key={`${s.title}-${i}`}
                     type="button"
                     onClick={() => onSource(s)}
-                    className="inline-flex items-center gap-1.5 rounded-lg bg-secondary/70 py-1 pr-2.5 pl-1 text-[12px] text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+                    className="inline-flex items-center gap-1.5 rounded-inner bg-secondary/70 py-1 pr-2.5 pl-1 text-[12px] text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
                   >
-                    <span className="inline-flex size-4 items-center justify-center rounded-[4px] bg-background text-[10px] font-semibold tabular-nums">{i + 1}</span>
+                    <span className="inline-flex size-4 items-center justify-center rounded-[6px] bg-background text-[10px] font-semibold tabular-nums">{i + 1}</span>
                     <span className="max-w-[220px] truncate">{s.title}</span>
                   </button>
                 ))}
@@ -440,7 +450,7 @@ function ThreadItem({
     case "question":
       return (
         <div className="sm:pl-9" data-pending={row.status === "pending" || undefined}>
-          <div className="rounded-[22px] bg-secondary/70 p-4 sm:p-5">
+          <div className="rounded-card bg-secondary/70 p-4 sm:p-5">
             <QuestionCard caseId={caseId} row={row} bare />
           </div>
         </div>
@@ -500,6 +510,60 @@ function SidePanel({
     return null;
   }
   return <FileViewer fileId={id} onClose={onClose} />;
+}
+
+/**
+ * The active plan, pinned above the message box like Claude's live task list: the current step with
+ * a spinner. The arrow opens every step: done ones get a green tick, the active one shimmers, the
+ * rest wait, dimmed.
+ */
+function ActivePlan({ row, working }: { row: Extract<Row, { type: "plan" }>; working: boolean }) {
+  const [open, setOpen] = useState(false);
+  const steps = row.steps ?? [];
+  const status = (i: number) => row.progress?.[i] ?? "todo";
+  const doing = steps.findIndex((_, i) => status(i) === "doing");
+  const current = doing >= 0 ? doing : steps.findIndex((_, i) => status(i) === "todo");
+  const shimmer = shimmerText;
+  const mark = (i: number) => {
+    const p = status(i);
+    if (p === "done" || p === "skipped")
+      return (
+        <span className="inline-flex size-4 items-center justify-center rounded-full bg-success text-white">
+          <Icon icon={Tick02Icon} className="size-2.5" strokeWidth={3} />
+        </span>
+      );
+    if (i === current) return <SparkSpinner active={working} />;
+    return <span className="size-3.5 rounded-full shadow-[inset_0_0_0_1.5px_color-mix(in_oklch,var(--foreground)_22%,transparent)]" />;
+  };
+  const label = (i: number) => {
+    const p = status(i);
+    if (p === "done" || p === "skipped") return "text-foreground/80";
+    if (i === current) return cn("font-medium", shimmer);
+    return "text-muted-foreground/60";
+  };
+
+  // Open: every step, the active one with the arrow to fold it back. Closed: just the active step.
+  return (
+    <button type="button" onClick={() => setOpen(!open)} aria-expanded={open} className="block w-full px-4 pt-2.5 pb-1 text-left">
+      {open ? (
+        <ol className="grid gap-2 animate-in fade-in slide-in-from-bottom-1 duration-200">
+          {steps.map((s, i) => (
+            <li key={i} className="flex items-center gap-2.5 text-[12.5px]">
+              <span className="inline-flex size-4 flex-none items-center justify-center">{mark(i)}</span>
+              <span className={cn("min-w-0 flex-1 truncate", label(i))}>{s}</span>
+              {i === steps.length - 1 && <Icon icon={ArrowUp01Icon} className="size-3.5 flex-none rotate-180 text-muted-foreground" />}
+            </li>
+          ))}
+        </ol>
+      ) : (
+        <span className="flex items-center gap-2.5">
+          <span className="inline-flex size-4 flex-none items-center justify-center">{current >= 0 ? mark(current) : <SparkSpinner active={false} />}</span>
+          <span className={cn("min-w-0 flex-1 truncate text-[12.5px]", current >= 0 ? label(current) : "font-medium")}>{current >= 0 ? steps[current] : row.title}</span>
+          <Icon icon={ArrowUp01Icon} className="size-3.5 flex-none text-muted-foreground" />
+        </span>
+      )}
+    </button>
+  );
 }
 
 type QuestionRow = Extract<Row, { type: "question" }>;
@@ -746,8 +810,8 @@ function Rail({
           <BrowserDocked caseId={c.id} version={version} site={site} onExpand={onExpandBrowser} />
         ) : tab === "details" ? (
           <div className="flex flex-col gap-6 px-4 pt-3 pb-6">
-            <div className="flex flex-col items-start gap-3 rounded-[20px] bg-background p-3">
-              {c.brand ? <BrandLogo name={c.brand} className="mt-1 ml-1 size-10 rounded-xl" /> : <KindTile kind={c.kind} className="mt-1 ml-1 size-10 rounded-xl" />}
+            <div className="flex flex-col items-start gap-3 rounded-card bg-background p-3">
+              {c.brand ? <BrandLogo name={c.brand} className="size-10 rounded-inner" /> : <KindTile kind={c.kind} className="size-10 rounded-inner" />}
               <div className="px-1 leading-tight">
                 <div className="text-[15px] font-medium">{c.brand || "Brand not set yet"}</div>
                 <div className="mt-0.5 text-[13px] text-muted-foreground">
@@ -815,7 +879,7 @@ function Rail({
 
 function Fact({ label, value }: { label: string; value: string }) {
   return (
-    <div className="rounded-[8px] bg-sidebar px-3 py-2">
+    <div className="rounded-inner bg-sidebar px-3 py-2">
       <div className="text-[11px] text-muted-foreground">{label}</div>
       <div className="selectable mt-0.5 truncate text-[13px] font-medium tabular-nums">{value}</div>
     </div>

@@ -19,6 +19,8 @@ export interface CaseRecord {
   orderRef?: string;
   allowedRecipients: string[];
   allowedDomains: string[];
+  /** The approved plan with each step's status, so every run picks up where the last left off. */
+  activePlan?: string;
 }
 
 export interface CaseFileText {

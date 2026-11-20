@@ -46,7 +46,7 @@ export function ActionCard({ caseId, row, bare }: { caseId: string; row: Approva
   const details = Object.entries(row.args).filter(([k, v]) => k !== bodyKey && k !== toKey && (typeof v === "string" || typeof v === "number") && String(v).length < 200);
 
   return (
-    <div className={cn(!bare && "rounded-2xl bg-card p-4 ring-1 ring-border/70", !pending && "opacity-70")}>
+    <div className={cn(!bare && "rounded-card bg-card p-4 ring-1 ring-border/70", !pending && "opacity-70")}>
       <div className="flex items-center gap-2.5">
         {channelLogo[row.channel] ? (
           <BrandLogo id={channelLogo[row.channel]} className="size-6 rounded-lg" />
@@ -74,14 +74,14 @@ export function ActionCard({ caseId, row, bare }: { caseId: string; row: Approva
             value={body}
             onChange={(e) => setBody(e.target.value)}
             rows={6}
-            className="mt-3 block w-full resize-none rounded-xl bg-secondary/60 p-3 text-[14px] leading-relaxed outline-none focus:ring-2 focus:ring-ring"
+            className="mt-3 block w-full resize-none rounded-inner bg-secondary/60 p-3 text-[14px] leading-relaxed outline-none focus:ring-2 focus:ring-ring"
           />
         ) : (
           <p className="selectable mt-3 text-[14px] leading-relaxed whitespace-pre-wrap">{body}</p>
         ))}
 
       {details.length > 0 && (
-        <dl className="mt-3 grid gap-1.5 rounded-xl bg-secondary/50 p-3 text-[13px] sm:grid-cols-[110px_1fr]">
+        <dl className="mt-3 grid gap-1.5 rounded-inner bg-secondary/50 p-3 text-[13px] sm:grid-cols-[110px_1fr]">
           {details.map(([k, v]) => (
             <div key={k} className="contents">
               <dt className="text-muted-foreground">{k.replace(/_/g, " ")}</dt>

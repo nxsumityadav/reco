@@ -265,6 +265,18 @@ export class Store {
     writeFileSync(abs, content);
     appendFileSync(this.p("memory-log.jsonl"), JSON.stringify({ at: new Date().toISOString(), path, by, size: content.length }) + "\n");
   }
+  /** Delete every memory file and start a fresh index. */
+  wipeMemory() {
+    rmSync(this.p("memory"), { recursive: true, force: true });
+    mkdirSync(this.p("memory"), { recursive: true });
+    writeFileSync(this.p("memory/MEMORY.md"), "# Memory\n\nWhat Reco has learned about you and the brands you deal with.\n");
+  }
+  /** Delete cases, threads, files, memory and history, but keep settings (profile, onboarding). */
+  wipeData() {
+    const keep = this.settings();
+    this.wipe();
+    this.write("settings.json", keep);
+  }
   deleteMemory(path: string) {
     if (path === "MEMORY.md" || path.includes("..")) throw new Error("Can't delete that");
     rmSync(this.p("memory", path), { force: true });

@@ -1,6 +1,6 @@
 import { join } from "node:path";
 import { splitSources } from "./sources";
-import { AIMessage, type BaseMessage } from "@langchain/core/messages";
+import { AIMessage, HumanMessage, type BaseMessage } from "@langchain/core/messages";
 import { tool, type StructuredToolInterface } from "@langchain/core/tools";
 import { Command } from "@langchain/langgraph";
 import {
@@ -21,6 +21,7 @@ import {
 } from "@reco/agent";
 import { z } from "zod";
 import { findAgentBrowser, localBrowser, refreshShot, typeIntoFocused } from "./browser";
+import { seedMemory } from "./onboarding";
 import { FileSaver } from "./saver";
 import type { CaseRow, Source, Store, ThreadRow, ToolStepRow } from "./store";
 
@@ -99,6 +100,8 @@ export class Runner {
   private saver: FileSaver;
   private running = new Set<string>();
   /** Inputs that arrived while a case was running; they run in order right after. */
+  /** Plan auto-continues per case: steps left last time, and tries without progress. */
+  private stalls = new Map<string, { left: number; tries: number }>();
   private queue = new Map<string, ({ message: string } | { resume: Resume })[]>();
 
   private enqueue(caseId: string, input: { message: string } | { resume: Resume }) {
@@ -157,7 +160,19 @@ export class Runner {
       cases: {
         get: async (id) => {
           const c = s.case(id)!;
-          return { id, userId: LOCAL_USER, title: c.title, brand: c.brand, kind: c.kind, status: c.status, stage: c.stage, orderRef: c.orderRef, allowedRecipients: c.allowedRecipients, allowedDomains: c.allowedDomains };
+          return {
+            id,
+            userId: LOCAL_USER,
+            title: c.title,
+            brand: c.brand,
+            kind: c.kind,
+            status: c.status,
+            stage: c.stage,
+            orderRef: c.orderRef,
+            allowedRecipients: c.allowedRecipients,
+            allowedDomains: c.allowedDomains,
+            activePlan: activePlanText(s.thread(id)),
+          };
         },
         pastSummaries: async (_u, exclude) =>
           s
@@ -470,7 +485,7 @@ export class Runner {
     for (const c of this.store.cases()) {
       if (c.status === "waiting" && c.nextCheckAt && c.nextCheckAt <= now && !this.running.has(c.id)) {
         this.store.patchCase(c.id, { nextCheckAt: undefined });
-        void this.run(c.id, { message: "Scheduled check: see if the brand has replied, and take the next step." });
+        void this.run(c.id, { message: "Scheduled check: see if the brand has replied, then continue the active plan from its first unfinished step." });
       }
     }
   }
@@ -566,6 +581,17 @@ export class Runner {
 
       const now = this.store.case(caseId)!;
       if (now.status !== "resolved" && !followUp) this.store.patchCase(caseId, { status: p ? "needs_you" : "waiting" });
+      // An approved plan with steps left, no question pending and no check-in scheduled: carry on
+      // shortly instead of stalling. Stops after 3 tries in a row without progress.
+      if (!p && !followUp && now.status !== "resolved" && !now.nextCheckAt) {
+        const left = planLeft(this.store.thread(caseId));
+        if (left !== null && left > 0) {
+          const prev = this.stalls.get(caseId);
+          const tries = prev && prev.left === left ? prev.tries + 1 : 1;
+          this.stalls.set(caseId, { left, tries });
+          if (tries <= 3) this.store.patchCase(caseId, { nextCheckAt: new Date(Date.now() + 2 * 60_000).toISOString() });
+        } else this.stalls.delete(caseId);
+      }
       // A finished step (not waiting on the user): learn from it, in the background.
       if (!p && this.store.settings().memoryAuto) void this.learn(caseId, model, msgs);
     } catch (e) {
@@ -592,6 +618,29 @@ export class Runner {
         void this.run(caseId, next);
       }
     }
+  }
+
+  /**
+   * Rebuild memory from scratch: your onboarding answers, then what each case taught Reco.
+   * Runs in the background; the app hears about it through the usual state events.
+   */
+  async regenerateMemory() {
+    const any = this.store.cases()[0];
+    const model = any ? this.model(any) : this.secrets.models[0] ? createModel(this.secrets.models[0]) : null;
+    this.store.wipeMemory();
+    const s = this.store.settings();
+    if (s.onboarded) seedMemory(this.store, s);
+    this.emit({ type: "state" });
+    if (!model) return;
+    for (const c of this.store.cases()) {
+      const msgs = this.store
+        .thread(c.id)
+        .filter((r) => r.type === "user" || r.type === "agent")
+        .slice(-24)
+        .map((r) => (r.type === "user" ? new HumanMessage(r.text) : new AIMessage(r.type === "agent" ? r.text : "")));
+      if (msgs.length) await this.learn(c.id, model, msgs);
+    }
+    this.emit({ type: "state" });
   }
 
   /** Save lasting facts from this run to memory. Never blocks or fails the case. */
@@ -680,4 +729,22 @@ function friendlyError(msg: string) {
   if (/429|rate.?limit|quota/i.test(msg)) return "The AI model is rate-limiting right now. Reco will try again on the next check.";
   if (/ENOTFOUND|ECONNREFUSED|fetch failed|network/i.test(msg)) return "Couldn't reach the internet. Reco will try again on the next check.";
   return `Something went wrong: ${msg.slice(0, 300)}`;
+}
+
+type PlanRow = Extract<ThreadRow, { type: "plan" }>;
+const lastApprovedPlan = (thread: ThreadRow[]) => [...thread].reverse().find((r): r is PlanRow => r.type === "plan" && r.status === "approved");
+
+/** Steps of the approved plan not yet done or skipped, or null with no approved plan. */
+function planLeft(thread: ThreadRow[]) {
+  const plan = lastApprovedPlan(thread);
+  if (!plan?.steps?.length) return null;
+  return plan.steps.filter((_, i) => !["done", "skipped"].includes(plan.progress?.[i] ?? "todo")).length;
+}
+
+/** The approved plan as the agent sees it at the start of every run. */
+function activePlanText(thread: ThreadRow[]) {
+  const plan = lastApprovedPlan(thread);
+  if (!plan) return undefined;
+  const steps = (plan.steps ?? []).map((s, i) => `${i + 1}. [${plan.progress?.[i] ?? "todo"}] ${s}`).join("\n");
+  return `Active plan (approved): ${plan.title}${steps ? `\nSteps:\n${steps}` : ""}${plan.plan ? `\n\n${plan.plan.slice(0, 3000)}` : ""}`;
 }

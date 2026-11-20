@@ -148,11 +148,7 @@ function Sidebar({ onClose }: { onClose: () => void }) {
         </NavItem>
         <NavItem to="/approvals" icon={CheckListIcon}>
           <span className="flex-1">Approvals</span>
-          {pending > 0 && (
-            <span className="min-w-[18px] rounded-full bg-primary px-1.5 text-center text-[11px] leading-[18px] font-semibold tabular-nums text-primary-foreground">
-              {pending}
-            </span>
-          )}
+          {pending > 0 && <span className="size-1.5 rounded-full bg-primary" aria-label={`${pending} waiting`} />}
         </NavItem>
         <NavItem to="/memory" icon={Brain02Icon}>
           Memory
