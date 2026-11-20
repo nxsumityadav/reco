@@ -622,8 +622,25 @@ fn check_service(service: &str) -> Result<(), String> {
     }
 }
 
+/// Keys that are real but the wrong kind for what Reco calls. Says which one to use instead.
+fn wrong_key_type(service: &str, key: &str) -> Option<&'static str> {
+    if service != "composio" {
+        return None;
+    }
+    if key.starts_with("ck_") {
+        Some("That's a Composio Connect key (starts with ck_). Reco needs your project API key, which starts with ak_. Find it at platform.composio.dev → your project → Settings → API Keys.")
+    } else if key.starts_with("uak_") {
+        Some("That's a Composio user key (starts with uak_). Reco needs your project API key, which starts with ak_. Find it at platform.composio.dev → your project → Settings → API Keys.")
+    } else {
+        None
+    }
+}
+
 /// A cheap authenticated request per service: 2xx means the key works.
 async fn verify_service_key(service: &str, key: &str) -> Result<(), String> {
+    if let Some(msg) = wrong_key_type(service, key) {
+        return Err(msg.into());
+    }
     let c = http()?;
     let req = match service {
         "composio" => c.get("https://backend.composio.dev/api/v3/auth_configs?limit=1").header("x-api-key", key),
@@ -1120,6 +1137,14 @@ mod tests {
         assert_eq!(last4("sk-ant-abcdef1234"), "1234");
         assert_eq!(last4("ab"), "ab");
         assert_eq!(last4("ключ-ключ"), "ключ");
+    }
+
+    #[test]
+    fn composio_says_which_key_to_use() {
+        assert!(wrong_key_type("composio", "ck_abc").unwrap().contains("ak_"));
+        assert!(wrong_key_type("composio", "uak_abc").is_some());
+        assert!(wrong_key_type("composio", "ak_abc").is_none());
+        assert!(wrong_key_type("tinyfish", "ck_abc").is_none());
     }
 
     #[test]
