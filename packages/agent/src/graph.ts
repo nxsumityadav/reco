@@ -20,7 +20,7 @@ export type Pause =
     }
   | { type: "approval"; tool: string; args: Record<string, unknown>; reason: string }
   | { type: "handoff"; reason: string }
-  | { type: "plan"; title: string; plan: string }
+  | { type: "plan"; title: string; plan: string; steps: string[] }
   | { type: "connect"; toolkit: string; reason: string };
 
 /** What the app sends back to resume. */
@@ -167,7 +167,8 @@ export function buildCaseGraph(o: BuildOptions) {
         p.resume = interrupt<Pause, Resume>({ type: "connect", toolkit: String(p.args.toolkit), reason: String(p.args.why ?? "") });
       } else if (p.name === "propose_plan") {
         const legacy = Array.isArray(p.args.steps) ? (p.args.steps as unknown[]).map((s, i) => `${i + 1}. ${String(s)}`).join("\n") : "";
-        p.resume = interrupt<Pause, Resume>({ type: "plan", title: String(p.args.title ?? "Plan"), plan: String(p.args.plan ?? legacy) });
+        const steps = Array.isArray(p.args.steps) ? (p.args.steps as unknown[]).map(String).filter(Boolean).slice(0, 8) : [];
+        p.resume = interrupt<Pause, Resume>({ type: "plan", title: String(p.args.title ?? "Plan"), plan: String(p.args.plan ?? legacy), steps });
       } else if (p.d.kind === "ask") {
         p.resume = interrupt<Pause, Resume>({ type: "approval", tool: p.name, args: p.args, reason: p.d.reason });
       }

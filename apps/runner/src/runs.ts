@@ -215,6 +215,33 @@ export class Runner {
   }
 
   /** Lets the model name the case and keep its facts current. Only touches this case. */
+  /** Tick off the approved plan's to-do steps as Reco works, like Claude's task list. */
+  private planStepTool(caseId: string): GuardedTool {
+    return {
+      effect: "draft",
+      tool: tool(
+        async ({ step, status }) => {
+          const plan = [...this.store.thread(caseId)].reverse().find((r) => r.type === "plan" && r.status === "approved");
+          if (!plan || plan.type !== "plan" || !plan.steps?.length) return "There's no approved plan with steps yet.";
+          const i = step - 1;
+          if (i < 0 || i >= plan.steps.length) return `The plan has steps 1 to ${plan.steps.length}.`;
+          const progress = [...(plan.progress ?? plan.steps.map(() => "todo" as const))];
+          // Only one step is "doing" at a time.
+          if (status === "doing") progress.forEach((p, j) => p === "doing" && j !== i && (progress[j] = "todo"));
+          progress[i] = status;
+          this.store.updateRow(caseId, plan.id, { progress } as Partial<ThreadRow>);
+          this.emit({ type: "case", caseId });
+          return `Step ${step} marked ${status}.`;
+        },
+        {
+          name: "plan_step",
+          description: "Mark a step of the approved plan as doing, done or skipped (steps are numbered from 1).",
+          schema: z.object({ step: z.number().int().min(1).max(8), status: z.enum(["doing", "done", "skipped"]) }),
+        },
+      ),
+    };
+  }
+
   private caseTool(caseId: string): GuardedTool {
     return {
       effect: "draft",
@@ -258,7 +285,7 @@ export class Runner {
 
   private async tools(caseId: string): Promise<GuardedTool[]> {
     const scope = { userId: LOCAL_USER, caseId, services: this.services(caseId), browser: { session: null } };
-    const list = [...builtInTools(scope), this.caseTool(caseId)];
+    const list = [...builtInTools(scope), this.caseTool(caseId), this.planStepTool(caseId)];
     if (this.secrets.services.composio) {
       try {
         this.composio ??= await composioTools(this.secrets.services.composio, LOCAL_USER);
@@ -534,7 +561,7 @@ export class Runner {
       } else if (p?.type === "connect") {
         this.store.push(caseId, { type: "connect", toolkit: p.toolkit, reason: p.reason, status: "pending" });
       } else if (p?.type === "plan") {
-        this.store.push(caseId, { type: "plan", title: p.title, plan: p.plan, status: "pending" });
+        this.store.push(caseId, { type: "plan", title: p.title, plan: p.plan, steps: p.steps, progress: p.steps.map(() => "todo" as const), status: "pending" });
       }
 
       const now = this.store.case(caseId)!;

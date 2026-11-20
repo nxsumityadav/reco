@@ -89,6 +89,11 @@ export function builtInTools(s: RunScope): GuardedTool[] {
           "Show the user your plan for this case as a short document and wait for their OK before contacting anyone. They can edit it, approve it, or ask for changes. Propose again if the plan changes.",
         schema: z.object({
           title: z.string().max(80).describe("The outcome, e.g. 'Get the Thomson TV panel repaired under warranty'"),
+          steps: z
+            .array(z.string().max(90))
+            .min(1)
+            .max(8)
+            .describe("The to-do list you'll tick off as you work: 3–6 short actions, e.g. 'Email Thomson consumer care', 'Follow up after 3 days'."),
           plan: z
             .string()
             .max(4000)
