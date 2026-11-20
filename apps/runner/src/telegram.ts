@@ -199,6 +199,8 @@ export class TelegramBridge {
     const cmd = raw.toLowerCase().replace(/@\w+$/, ""); // "/cases@reco_bot" in groups
     const arg = rest.join(" ").trim();
     if (cmd.startsWith("/")) this.awaitingNew = false;
+    // t.me/<bot>?start=apps (the app's "Connect from Telegram") opens straight on the app list.
+    if (cmd === "/start" && arg === "apps") return this.listApps(paired);
     if (cmd === "/start" || cmd === "/help" || cmd === "/menu") return this.home(paired);
     if (cmd === "/cases") return this.listCases(paired);
     if (cmd === "/approvals") return this.listWaiting(paired);

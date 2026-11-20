@@ -25,7 +25,9 @@ export function allowed(method: string, path: string): boolean {
 
 /** A connected-account id in the path, when the call is about one account. */
 export function accountIdOf(path: string): string | null {
-  return norm(path).match(/^\/api\/v3\/connected_accounts\/([A-Za-z0-9_-]+)$/)?.[1] ?? null;
+  // "link" is an action (start a sign-in), not an account: no ownership check for it.
+  const id = norm(path).match(/^\/api\/v3\/connected_accounts\/([A-Za-z0-9_-]+)$/)?.[1] ?? null;
+  return id && id !== "link" ? id : null;
 }
 
 /** Query string with every user filter replaced by this person. */

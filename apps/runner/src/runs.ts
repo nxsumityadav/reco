@@ -1164,16 +1164,23 @@ export class Runner {
   async connect(toolkit: string) {
     const composio = await this.composioClient();
     if (!composio) throw new Error(this.store.settings().keysMode === "own" ? "Add your Composio key first" : "Sign in to Reco to connect apps");
-    const req = await composio.toolkits.authorize(this.userId, toolkit).catch((e: Error) => {
-      // The SDK's own wording ("Couldn't fetch Toolkit with slug") hides the cause.
-      throw new Error(
-        this.viaCloud
-          ? `Couldn't reach Reco Cloud to connect ${toolkit}. Make sure you're signed in and online, then try again.`
-          : `Composio couldn't start connecting ${toolkit}: ${e.message}`,
-      );
-    });
-    this.composio = null; // reload tools after connecting
-    return { id: req.id, redirectUrl: req.redirectUrl ?? null };
+    try {
+      // Composio retired the old way of starting a sign-in (toolkits.authorize → POST
+      // /connected_accounts); a link from the toolkit's auth config is the supported one.
+      const configs = await composio.authConfigs.list({ toolkit });
+      const ac = configs.items.find((a) => a.status === "ENABLED") ?? configs.items[0];
+      if (!ac) throw new Error(`${toolkit} isn't set up for connecting yet`);
+      const req = await composio.connectedAccounts.link(this.userId, ac.id);
+      this.composio = null; // reload tools after connecting
+      return { id: req.id, redirectUrl: req.redirectUrl ?? null };
+    } catch (e) {
+      // The SDK wraps Composio's answer ("Failed to create connected account link"); the real reason is in cause.
+      const err = e as Error & { cause?: Error & { status?: number; error?: unknown } };
+      const raw = [err.cause?.message, err.cause?.error ? JSON.stringify(err.cause.error) : "", err.message].filter(Boolean).join(" ");
+      const why = raw.match(/"message":"([^"]+)"/)?.[1] ?? err.cause?.message ?? err.message;
+      console.error("[connect]", toolkit, raw.slice(0, 600));
+      throw new Error(this.viaCloud ? `Couldn't start connecting ${toolkit} through Reco Cloud: ${why}` : `Composio couldn't start connecting ${toolkit}: ${why}`);
+    }
   }
 
   async connections() {
