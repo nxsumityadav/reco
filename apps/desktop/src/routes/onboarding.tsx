@@ -143,15 +143,15 @@ export function OnboardingRoute() {
     });
   }, []);
 
-  // On Reco Cloud, Reco brings the AI model, so that step is skipped.
-  const steps = runOn === "cloud" ? order.filter((s) => s !== "model") : order;
+  // On Reco Cloud, Reco brings the AI, search, browser and apps, so those steps are skipped.
+  const steps = runOn === "cloud" ? order.filter((s) => !["model", "search", "browser", "apps"].includes(s)) : order;
   const i = steps.indexOf(step);
   const next = () => setStep(steps[Math.min(i + 1, steps.length - 1)]);
   const back = () => setStep(steps[Math.max(i - 1, 0)]);
   const finish = async () => {
     try {
       if (!api) throw new Error("Reco is still starting. Try again in a moment.");
-      await api.patchSettings({ modelsMode: runOn === "cloud" ? "cloud" : "own" });
+      await api.patchSettings({ modelsMode: runOn === "cloud" ? "cloud" : "own", keysMode: runOn === "cloud" ? "cloud" : "own" });
       const r = await api.onboard({
         profile: { name: name.trim(), email: email.trim(), city: place.city.trim(), state: place.state },
         prefs,
@@ -258,7 +258,7 @@ export function OnboardingRoute() {
                   icon={CloudIcon}
                   title="Reco Cloud"
                   badge="Free"
-                  lines={["AI included, free every day", "No API keys to set up", "Reads text and photos"]}
+                  lines={["AI, search and apps included", "No API keys to set up", "Free every day"]}
                 />
               )}
               <RunCard

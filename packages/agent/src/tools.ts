@@ -481,12 +481,14 @@ export async function loadEach<T>(slugs: string[], get: (slugs: string[]) => Pro
 /** Toolkits switched off for now (X needs Reco's own X developer app first). */
 export const COMPOSIO_SOON = new Set(["TWITTER"]);
 
-export async function composioTools(apiKey: string, userId: string, filesDir?: string): Promise<GuardedTool[]> {
+export async function composioTools(apiKey: string, userId: string, filesDir?: string, baseURL?: string): Promise<GuardedTool[]> {
   const { Composio } = await import("@composio/core");
   const { LangchainProvider } = await import("@composio/langchain");
   const composio = new Composio({
     apiKey,
     provider: new LangchainProvider(),
+    // Reco Cloud: through the reco-connect proxy, which holds Reco's key and pins this person.
+    ...(baseURL ? { baseURL } : {}),
     ...(filesDir ? { dangerouslyAllowAutoUploadDownloadFiles: true, fileUploadDirs: [filesDir] } : {}),
   });
   const slugs = Object.keys(COMPOSIO_ACTIONS).filter((k) => !COMPOSIO_SOON.has(k.split("_")[0]));

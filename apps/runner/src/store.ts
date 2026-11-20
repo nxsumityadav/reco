@@ -141,6 +141,8 @@ export interface Settings {
   keysMode?: "cloud" | "own";
   /** Reco's own models (Sarvam, a daily ₹ allowance) or the user's own keys. */
   modelsMode?: "cloud" | "own";
+  /** The Telegram chat Reco reports to (paired with a one-time code). */
+  telegram?: { chatId?: number; chatName?: string; code?: string };
 }
 
 const DEFAULT_SETTINGS: Settings = {

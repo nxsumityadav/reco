@@ -30,13 +30,13 @@ import { seedMemory } from "./onboarding";
 import { readUrl } from "./reader";
 import { canSee, readFile, VISION_ORDER, VISION_PROMPT, visionJpeg } from "./understand";
 import { LIMITS } from "./limits";
-import { FileSync, parseStorage, type StorageConfig } from "./storage";
+import { CloudFileSync, FileSync, parseStorage, type StorageConfig } from "./storage";
 import { FileSaver } from "./saver";
 import type { CaseRow, Source, Store, ThreadRow, ToolStepRow } from "./store";
 
 export interface Secrets {
   models: (ModelConfig & { label?: string })[];
-  services: Partial<Record<"composio" | "tinyfish" | "firecrawl" | "tavily" | "exa" | "brave" | "browserbase" | "steel" | "storage", string>>;
+  services: Partial<Record<"composio" | "tinyfish" | "firecrawl" | "tavily" | "exa" | "brave" | "browserbase" | "steel" | "storage" | "telegram", string>>;
   vault: Partial<Record<"email" | "phone" | "address" | "pin_code", string>>;
 }
 
@@ -172,8 +172,10 @@ export class Runner {
   /** Mirror files that aren't in file storage yet. One pass at a time; errors wait for the next. */
   private syncing = false;
   private syncError: string | null = null;
-  fileSync(): FileSync | null {
+  fileSync(): FileSync | CloudFileSync | null {
     const cfg = parseStorage(this.secrets.services.storage);
+    if (cfg && !this.viaCloud) return new FileSync(cfg);
+    if (this.viaCloud) return new CloudFileSync(this.connectBase, () => this.cloud?.token ?? null);
     return cfg ? new FileSync(cfg) : null;
   }
   async syncFiles() {
@@ -232,7 +234,9 @@ export class Runner {
 
   private services(caseId: string): Services {
     const s = this.store;
-    const search = createSearch({ provider: this.searchProvider(), apiKey: this.secrets.services[this.searchProvider()] });
+    const search = this.viaCloud
+      ? createSearch({ provider: "reco", apiKey: this.cloud!.token, baseUrl: this.connectBase })
+      : createSearch({ provider: this.searchProvider(), apiKey: this.secrets.services[this.searchProvider()] });
 
     return {
       brands: {
@@ -433,9 +437,11 @@ export class Runner {
   private async tools(caseId: string, model?: ReturnType<typeof createModel>): Promise<GuardedTool[]> {
     const scope = { userId: LOCAL_USER, caseId, services: this.services(caseId), browser: { session: null } };
     const list = [...builtInTools(scope), this.caseTool(caseId), this.planStepTool(caseId), this.planHoldTool(caseId)];
-    if (this.secrets.services.composio) {
+    if (this.viaCloud || this.secrets.services.composio) {
       try {
-        this.composio ??= await composioTools(this.secrets.services.composio, LOCAL_USER, this.store.p("files"));
+        this.composio ??= this.viaCloud
+          ? await composioTools(this.cloud!.token, LOCAL_USER, this.store.p("files"), `${this.connectBase}/composio`)
+          : await composioTools(this.secrets.services.composio!, LOCAL_USER, this.store.p("files"));
         list.push(...this.composio);
       } catch (e) {
         this.store.push(caseId, { type: "notice", tone: "error", text: `Couldn't load your apps from Composio: ${(e as Error).message}` });
@@ -585,7 +591,24 @@ export class Runner {
   // Reco Cloud: the signed-in person's session, handed over by the app. Kept in memory only.
   private cloud: { url: string; token: string } | null = null;
   setCloud(s: { url: string; token: string } | null) {
-    this.cloud = s && s.url && s.token ? s : null;
+    const next = s && s.url && s.token ? s : null;
+    // Composio tools hold the token they were made with: remake them when it changes.
+    if (next?.token !== this.cloud?.token && this.viaCloud) this.composio = null;
+    this.cloud = next;
+  }
+  /** Reco Cloud connectors (Composio, search, storage) through reco-connect, for a signed-in person. */
+  private get viaCloud() {
+    return (this.store.settings().keysMode ?? "cloud") === "cloud" && !!this.cloud;
+  }
+  private get connectBase() {
+    return this.cloud ? this.cloud.url.replace(/\/reco-cloud\/v1\/?$/, "/reco-connect") : "";
+  }
+  /** A Composio client: Reco's (through the proxy) on Reco Cloud, else the person's own key. */
+  private async composioClient() {
+    const { Composio } = await import("@composio/core");
+    if (this.viaCloud) return new Composio({ apiKey: this.cloud!.token, baseURL: `${this.connectBase}/composio` });
+    const key = this.secrets.services.composio;
+    return key ? new Composio({ apiKey: key }) : null;
   }
   /** Reco Cloud's model, reached through the reco-cloud function with the person's own token. */
   private cloudModelConfig(): ModelConfig | null {
@@ -1034,29 +1057,24 @@ export class Runner {
   }
 
   async connect(toolkit: string) {
-    const key = this.secrets.services.composio;
-    if (!key) throw new Error("Add your Composio key first");
-    const { Composio } = await import("@composio/core");
-    const composio = new Composio({ apiKey: key });
+    const composio = await this.composioClient();
+    if (!composio) throw new Error(this.store.settings().keysMode === "own" ? "Add your Composio key first" : "Sign in to Reco to connect apps");
     const req = await composio.toolkits.authorize(LOCAL_USER, toolkit);
     this.composio = null; // reload tools after connecting
     return { id: req.id, redirectUrl: req.redirectUrl ?? null };
   }
 
   async connections() {
-    const key = this.secrets.services.composio;
-    if (!key) return [];
-    const { Composio } = await import("@composio/core");
-    const composio = new Composio({ apiKey: key });
+    const composio = await this.composioClient();
+    if (!composio) return [];
     const res = await composio.connectedAccounts.list({ userIds: [LOCAL_USER] });
     return (res.items ?? []).map((a) => ({ id: a.id, toolkit: a.toolkit?.slug ?? "", status: a.status }));
   }
 
   async disconnect(id: string) {
-    const key = this.secrets.services.composio;
-    if (!key) return;
-    const { Composio } = await import("@composio/core");
-    await new Composio({ apiKey: key }).connectedAccounts.delete(id);
+    const composio = await this.composioClient();
+    if (!composio) return;
+    await composio.connectedAccounts.delete(id);
     this.composio = null;
   }
 

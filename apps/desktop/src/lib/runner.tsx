@@ -106,6 +106,14 @@ export interface RunnerStatus {
   usage?: { input: number; cached: number; output: number; inr: number; calls: number };
 }
 
+export interface TelegramStatus {
+  configured: boolean;
+  bot?: string | null;
+  chat?: string | null;
+  code?: string | null;
+  error?: string | null;
+}
+
 export interface StorageConfig {
   provider: "b2" | "r2" | "s3";
   endpoint: string;
@@ -234,6 +242,8 @@ export class Api {
   /** Finish onboarding: saves the answers and writes them to memory. Returns the memory files written. */
   onboard = (body: { profile: Settings["profile"]; prefs: Prefs; mode: Settings["mode"] }) =>
     this.req<{ settings: Settings; memory: string[] }>("/onboarding", { method: "POST", body: JSON.stringify(body) });
+  telegram = () => this.req<TelegramStatus>("/telegram");
+  telegramUnpair = () => this.req<TelegramStatus>("/telegram/unpair", { method: "POST" });
   /** Hands the Reco account session to the runner (null on sign-out). */
   setCloud = (s: { url: string; token: string } | null) => this.req<{ ok: boolean }>("/cloud", { method: "POST", body: JSON.stringify(s ?? {}) });
   patchSettings = (patch: Partial<Settings>) => this.req<Settings>("/settings", { method: "PATCH", body: JSON.stringify(patch) });

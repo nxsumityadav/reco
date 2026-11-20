@@ -10,6 +10,7 @@ import { serve } from "@hono/node-server";
 import { Runner, type Secrets } from "./runs";
 import { createServer } from "./server";
 import { Store } from "./store";
+import { TelegramBridge } from "./telegram";
 
 const port = Number(process.env.RECO_PORT ?? 8788);
 const token = process.env.RECO_TOKEN ?? "";
@@ -30,7 +31,21 @@ delete process.env.RECO_SECRETS; // don't leak to child processes
 const store = new Store(dataDir);
 const listeners = new Set<(e: { type: string; caseId?: string }) => void>();
 const runner = new Runner(store, secrets, (e) => listeners.forEach((l) => l(e)));
-const app = createServer({ store, runner: () => runner, token, listeners });
+
+// Telegram: updates and approvals in the person's own bot chat, when they've added a bot token.
+const telegram = secrets.services.telegram ? new TelegramBridge(secrets.services.telegram, store, () => runner) : null;
+if (telegram) {
+  void telegram.start();
+  let queue = Promise.resolve();
+  listeners.add((e) => {
+    const ids = e.caseId ? [e.caseId] : store.cases().filter((c) => c.status !== "resolved").map((c) => c.id);
+    queue = queue.then(async () => {
+      for (const id of ids) await telegram.notify(id);
+    });
+  });
+}
+
+const app = createServer({ store, runner: () => runner, token, listeners, telegram: () => telegram });
 
 serve({ fetch: app.fetch, hostname: "127.0.0.1", port }, (info) => {
   console.log(`reco-runner listening on http://127.0.0.1:${info.port}`);
