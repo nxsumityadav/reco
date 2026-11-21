@@ -38,9 +38,30 @@ type Button = { text: string; callback_data: string } | { text: string; url: str
 
 /** The home buttons, after pairing and on /start. */
 const HOME: Button[][] = [
-  [{ text: "My cases", callback_data: "ca" }, { text: "＋ New case", callback_data: "n" }],
-  [{ text: "Waiting for me", callback_data: "ap" }, { text: "Apps", callback_data: "apps" }],
+  [{ text: "📂 My cases", callback_data: "ca" }, { text: "➕ New case", callback_data: "n" }],
+  [{ text: "✅ Waiting for me", callback_data: "ap" }, { text: "🔌 Apps", callback_data: "apps" }],
 ];
+
+/** The keyboard that stays under the chat, so nothing needs typing. Each label maps to a command. */
+const KEYS: Record<string, string> = {
+  "📂 Cases": "/cases",
+  "➕ New case": "/new",
+  "✅ Waiting": "/approvals",
+  "🔌 Apps": "/apps",
+  "📊 Status": "/status",
+  "⏸ Pause": "/pause",
+  "▶ Resume": "/resume",
+};
+const keyboard = (paused: boolean) => ({
+  keyboard: [
+    [{ text: "📂 Cases" }, { text: "➕ New case" }],
+    [{ text: "✅ Waiting" }, { text: "🔌 Apps" }],
+    [{ text: "📊 Status" }, { text: paused ? "▶ Resume" : "⏸ Pause" }],
+  ],
+  resize_keyboard: true,
+  is_persistent: true,
+  input_field_placeholder: "Message the case you're in…",
+});
 
 /** Apps that can be connected from Telegram (Composio toolkits). */
 const APPS = [
@@ -52,13 +73,14 @@ const APPS = [
 
 /** The slash menu Telegram shows when the person types "/". */
 const COMMANDS = [
-  { command: "cases", description: "Your cases: pick one to talk about" },
-  { command: "new", description: "Start a new case" },
-  { command: "approvals", description: "Everything waiting for you" },
-  { command: "apps", description: "Connect Gmail and other apps" },
-  { command: "pause", description: "Pause all agents" },
-  { command: "resume", description: "Resume all agents" },
-  { command: "help", description: "Menu" },
+  { command: "cases", description: "📂 Your cases: tap one to talk about it" },
+  { command: "new", description: "➕ Start a new case" },
+  { command: "approvals", description: "✅ What's waiting for you" },
+  { command: "status", description: "📊 Where everything stands" },
+  { command: "apps", description: "🔌 Connect Gmail and other apps" },
+  { command: "pause", description: "⏸ Pause all agents" },
+  { command: "resume", description: "▶ Resume all agents" },
+  { command: "help", description: "❓ How this works" },
 ];
 
 const isWaiting = (r: ThreadRow) =>
@@ -132,10 +154,24 @@ export class TelegramBridge {
     const c = this.cfg;
     return {
       bot: this.bot?.username ?? null,
+      botName: this.bot?.first_name ?? null,
       chat: c.chatId ? (c.chatName ?? "your chat") : null,
       code: c.chatId ? null : this.pairCode(),
+      level: c.level ?? "all",
       error: this.error || null,
     };
+  }
+
+  /** "all": everything Reco does; "needs_me": only questions, approvals, plans and brand replies. */
+  setLevel(level: "all" | "needs_me") {
+    this.store.saveSettings({ telegram: { ...this.cfg, level } });
+  }
+
+  /** A message to prove the link works, from the app's "Send a test" button. */
+  async sendTest() {
+    const chat = this.cfg.chatId;
+    if (!chat) throw new Error("Link your chat first");
+    await this.send(chat, "✅ Reco is connected. Updates for your cases will arrive here.", { keyboard: true });
   }
 
   /** Unlinks the chat; a new code is made for the next one. */
@@ -153,6 +189,11 @@ export class TelegramBridge {
     }
     // The "/" menu in Telegram.
     await this.call("setMyCommands", { commands: COMMANDS }).catch(() => {});
+    // What people see before they start the chat, and in the bot's profile.
+    await this.call("setMyShortDescription", { short_description: "Reco gets brands to refund, replace and repair. Your updates and approvals, here." }).catch(() => {});
+    await this.call("setMyDescription", {
+      description: "This bot is linked to your Reco app. Reco sends its questions, approvals and updates here, and you can answer, approve, start cases and send invoices or photos from your phone.\n\nOpen Reco on your Mac → Connectors → Telegram to link this chat.",
+    }).catch(() => {});
     // Everything already in the cases counts as seen: only new things are sent.
     for (const c of this.store.cases()) for (const r of this.store.thread(c.id)) this.seen.add(r.id);
     void this.loop();
@@ -186,7 +227,7 @@ export class TelegramBridge {
     }
   }
 
-  private async handle(u: Update) {
+  private async handle(u: Update): Promise<unknown> {
     if (u.callback_query) return this.onButton(u.callback_query);
     const m = u.message;
     if (!m) return;
@@ -201,12 +242,15 @@ export class TelegramBridge {
       const code = this.cfg.code;
       if (code && m.chat.type === "private" && text.replace(/^\/start\s*/, "").replace(/\s/g, "") === code) {
         this.store.saveSettings({ telegram: { chatId: m.chat.id, chatName: m.chat.username ? `@${m.chat.username}` : (m.chat.first_name ?? "you") } });
-        await this.send(m.chat.id, "Connected. Reco will send its questions, approvals and updates here.\n\nTap a button below, or type / for the menu.", { buttons: HOME });
+        await this.send(m.chat.id, "✅ Connected. Reco will send its questions, approvals and updates here.", { keyboard: true });
+        await this.send(m.chat.id, "Use the buttons below to see your cases, start one, or check what's waiting. You can also send invoices and photos.", { buttons: HOME });
       }
       return;
     }
     if (m.chat.id !== paired) return; // someone else found the bot: ignore
 
+    // A tap on the keyboard under the chat is the same as its command.
+    if (KEYS[text]) return this.handle({ ...u, message: { ...m, text: KEYS[text] } });
     const [raw, ...rest] = text.split(/\s+/);
     const cmd = raw.toLowerCase().replace(/@\w+$/, ""); // "/cases@reco_bot" in groups
     const arg = rest.join(" ").trim();
@@ -216,6 +260,7 @@ export class TelegramBridge {
     if (cmd === "/start" || cmd === "/help" || cmd === "/menu") return this.home(paired);
     if (cmd === "/cases") return this.listCases(paired);
     if (cmd === "/approvals") return this.listWaiting(paired);
+    if (cmd === "/status") return this.overview(paired);
     if (cmd === "/apps") return this.listApps(paired);
     if (cmd === "/new") {
       if (arg) return this.startCase(paired, arg);
@@ -224,7 +269,7 @@ export class TelegramBridge {
     }
     if (cmd === "/pause" || cmd === "/resume") {
       this.store.saveSettings({ paused: cmd === "/pause" });
-      return this.send(paired, cmd === "/pause" ? "All agents paused. /resume to start them again." : "Agents resumed.");
+      return this.send(paired, cmd === "/pause" ? "⏸ All agents paused. Nothing is sent until you resume." : "▶ Agents resumed.", { keyboard: true });
     }
 
     // The message after /new starts the case.
@@ -311,13 +356,42 @@ export class TelegramBridge {
     return this.send(chat, "Started. Reco is on it and will write here when it needs you. Anything you send now goes to this case.", { buttons: [[{ text: "My cases", callback_data: "ca" }]] });
   }
 
-  private home(chat: number) {
+  private counts() {
+    const open = this.store.cases().filter((c) => c.status !== "resolved");
+    const waiting = open.reduce((n, c) => n + this.store.thread(c.id).filter(isWaiting).length, 0);
+    return { open: open.length, needsYou: open.filter((c) => c.status === "needs_you").length, waiting };
+  }
+
+  private async home(chat: number) {
     const current = this.active();
-    return this.send(
+    const n = this.counts();
+    // The keyboard under the chat comes with this message; the buttons come with the next.
+    await this.send(
       chat,
-      `${current ? `Talking about: <b>${esc(clip(this.store.case(current)!.title, 60))}</b>\n\n` : ""}What would you like to do?`,
-      { html: true, buttons: HOME },
+      [
+        "<b>Reco</b>",
+        `${n.open} open case${n.open === 1 ? "" : "s"}${n.waiting ? ` · <b>${n.waiting} waiting for you</b>` : ""}`,
+        current ? `Talking about: <b>${esc(clip(this.store.case(current)!.title, 60))}</b>` : "",
+        "",
+        "Use the buttons below, send a message to the case you're in, or send an invoice or photo.",
+      ]
+        .filter((l, i) => l || i === 3)
+        .join("\n"),
+      { html: true, keyboard: true },
     );
+    return this.send(chat, "What would you like to do?", { buttons: HOME });
+  }
+
+  /** Every open case at a glance. */
+  private overview(chat: number) {
+    const open = this.store.cases().filter((c) => c.status !== "resolved");
+    if (!open.length) return this.send(chat, "No open cases.", { buttons: [[{ text: "➕ New case", callback_data: "n" }]] });
+    const label = (s: string) => (s === "needs_you" ? "🟣 Needs you" : s === "waiting" ? "⏳ Waiting on the brand" : "⚙️ Working");
+    const lines = open.slice(0, 12).map((c) => {
+      const next = c.nextCheckAt ? ` · next check ${new Date(c.nextCheckAt).toLocaleString("en-IN", { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" })}` : "";
+      return `<b>${esc(clip(c.title, 50))}</b>\n${label(c.status)}${c.goal ? ` · ${esc(clip(c.goal, 50))}` : ""}${next}`;
+    });
+    return this.send(chat, lines.join("\n\n"), { html: true, buttons: this.caseButtons() });
   }
 
   private caseButtons(): Button[][] {
@@ -447,13 +521,14 @@ export class TelegramBridge {
     if (q.message && done) await this.call("editMessageReplyMarkup", { chat_id: chat, message_id: q.message.message_id, reply_markup: { inline_keyboard: [[{ text: done, callback_data: "x" }]] } }).catch(() => {});
   }
 
-  private async send(chatId: number, text: string, opts: { html?: boolean; buttons?: Button[][]; caseId?: string } = {}) {
+  private async send(chatId: number, text: string, opts: { html?: boolean; buttons?: Button[][]; caseId?: string; keyboard?: boolean } = {}) {
+    const markup = opts.buttons ? { inline_keyboard: opts.buttons } : opts.keyboard ? keyboard(this.store.settings().paused) : undefined;
     const sent = await this.call<{ message_id: number }>("sendMessage", {
       chat_id: chatId,
       text: clip(text, 4000),
       ...(opts.html ? { parse_mode: "HTML" } : {}),
       link_preview_options: { is_disabled: true },
-      ...(opts.buttons ? { reply_markup: { inline_keyboard: opts.buttons } } : {}),
+      ...(markup ? { reply_markup: markup } : {}),
     });
     if (opts.caseId) {
       this.sentFor.set(sent.message_id, opts.caseId);
@@ -471,6 +546,8 @@ export class TelegramBridge {
     for (const r of this.store.thread(caseId)) {
       if (this.seen.has(r.id)) continue;
       this.seen.add(r.id);
+      // "Only what needs me": skip Reco's running updates.
+      if (this.cfg.level === "needs_me" && (r.type === "agent" || (r.type === "notice" && r.tone !== "error" && !/^New email from /.test(r.text)))) continue;
       const out = this.render(c.title, caseId, r);
       if (out) await this.send(chat, out.text, { html: true, buttons: out.buttons, caseId }).catch((e) => console.error("[telegram]", (e as Error).message));
     }

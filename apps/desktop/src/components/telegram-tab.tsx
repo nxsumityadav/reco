@@ -1,10 +1,22 @@
-import { Copy01Icon, Loading03Icon, Tick02Icon } from "@hugeicons/core-free-icons";
+import {
+  Attachment01Icon,
+  CheckmarkBadge01Icon,
+  Copy01Icon,
+  Folder01Icon,
+  Loading03Icon,
+  MoreHorizontalIcon,
+  Plug01Icon,
+  SentIcon,
+  Tick02Icon,
+} from "@hugeicons/core-free-icons";
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
 import { Icon } from "@/components/icon";
 import { BrandLogo } from "@/components/reco";
 import { GetKeyLink, SecretInput } from "@/components/key-field";
 import { Button } from "@/components/ui/button";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import { Segmented } from "@/components/segmented";
 import { errorText, isTauri, native, openExternal } from "@/lib/native";
 import { useRunner, type TelegramStatus } from "@/lib/runner";
 
@@ -139,33 +151,122 @@ export function TelegramTab({ last4, onSaved }: { last4?: string; onSaved: () =>
   }
 
   // 3. Linked.
+  return <LinkedCard status={status} onDisconnect={() => void remove()} onChanged={() => void load()} />;
+}
+
+const FEATURES = [
+  { icon: CheckmarkBadge01Icon, title: "Answer and approve", body: "Questions and approvals arrive with buttons." },
+  { icon: Attachment01Icon, title: "Send invoices and photos", body: "They go straight into the case you're in." },
+  { icon: Folder01Icon, title: "Switch between cases", body: "Tap a case, then just type to it." },
+  { icon: Plug01Icon, title: "Connect apps", body: "Sign in to Gmail and others from your phone." },
+];
+const COMMANDS = ["/cases", "/new", "/approvals", "/status", "/apps"];
+
+function LinkedCard({ status, onDisconnect, onChanged }: { status: TelegramStatus; onDisconnect: () => void; onChanged: () => void }) {
+  const { api } = useRunner();
+  const [testing, setTesting] = useState(false);
+  const level = (status.level ?? "all") as "all" | "needs_me";
+
+  const test = async () => {
+    setTesting(true);
+    try {
+      await api?.telegramTest();
+      toast.success("Test message sent", { description: "Check your Telegram." });
+    } catch (e) {
+      toast.error(errorText(e));
+    } finally {
+      setTesting(false);
+    }
+  };
+
   return (
-    <div className={card}>
-      <div className="flex items-center gap-3">
-        <BrandLogo id="telegram" name="Telegram" className="size-9 rounded-[10px]" />
-        <div className="min-w-0 flex-1 leading-tight">
-          <div className="flex items-center gap-2 text-[14px] font-medium">
-            {status.bot ? `@${status.bot}` : "Telegram"}
-            <span className="inline-flex items-center gap-1 rounded-full bg-success/12 px-2 py-0.5 text-[11px] font-medium text-success">
-              <Icon icon={Tick02Icon} className="size-3" strokeWidth={2.4} />
-              Linked
-            </span>
+    <div className="grid gap-4">
+      <div className="rounded-2xl bg-card p-4 ring-1 ring-border/60">
+        <div className="flex items-center gap-3">
+          <BrandLogo id="telegram" name="Telegram" className="size-10 rounded-xl" />
+          <div className="min-w-0 flex-1 leading-tight">
+            <div className="flex items-center gap-2">
+              <span className="truncate text-[14px] font-medium">{status.botName ?? "Reco"}</span>
+              <span className="inline-flex flex-none items-center gap-1 rounded-full bg-success/12 px-2 py-0.5 text-[11px] font-medium text-success">
+                <Icon icon={Tick02Icon} className="size-3" strokeWidth={2.4} />
+                Linked
+              </span>
+            </div>
+            <div className="mt-1 truncate text-[12.5px] text-muted-foreground">
+              {status.bot ? `@${status.bot}` : "Your bot"} · sending to {status.chat}
+            </div>
           </div>
-          <div className="mt-1 text-[12.5px] text-muted-foreground">Sending updates to {status.chat}.</div>
+          {status.bot && (
+            <Button variant="secondary" size="sm" onClick={() => void openExternal(`https://t.me/${status.bot}`)}>
+              <Icon icon={SentIcon} className="size-3.5" />
+              Open in Telegram
+            </Button>
+          )}
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button variant="ghost" size="icon-sm" className="text-muted-foreground" aria-label="More">
+                <Icon icon={MoreHorizontalIcon} />
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end" className="w-52">
+              <DropdownMenuItem disabled={testing} onSelect={() => void test()}>
+                <Icon icon={SentIcon} />
+                Send a test message
+              </DropdownMenuItem>
+              <DropdownMenuSeparator />
+              <DropdownMenuItem className="text-destructive focus:text-destructive" onSelect={onDisconnect}>
+                Disconnect
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
         </div>
-        <Button variant="ghost" size="sm" className="text-muted-foreground" onClick={() => void remove()}>
-          Disconnect
-        </Button>
+
+        <div className="mt-4 flex items-center justify-between gap-4 border-t border-border/60 pt-4">
+          <div className="min-w-0 leading-tight">
+            <div className="text-[13px] font-medium">What to send</div>
+            <div className="mt-1 text-[12px] text-muted-foreground">
+              {level === "all" ? "Every update, plus anything that needs you." : "Questions, approvals, plans and brand replies only."}
+            </div>
+          </div>
+          <Segmented
+            ariaLabel="What to send to Telegram"
+            value={level}
+            options={[
+              { value: "all", label: "Everything" },
+              { value: "needs_me", label: "Only what needs me" },
+            ]}
+            onChange={async (v) => {
+              await api?.telegramLevel(v);
+              onChanged();
+            }}
+          />
+        </div>
+        {status.error && <p className="mt-3 text-[12.5px] text-destructive">{status.error}</p>}
       </div>
-      <ul className="mt-4 grid gap-1 text-[12.5px] text-muted-foreground">
-        <li>Questions, approvals and plans arrive with buttons.</li>
-        <li>Reply to any message to answer that case.</li>
-        <li>
-          <span className="font-mono text-foreground">/cases</span>, <span className="font-mono text-foreground">/new</span>,{" "}
-          <span className="font-mono text-foreground">/pause</span> and <span className="font-mono text-foreground">/resume</span> work in the chat.
-        </li>
-      </ul>
-      {status.error && <p className="mt-2 text-[12.5px] text-destructive">{status.error}</p>}
+
+      <div className="grid gap-2 sm:grid-cols-2">
+        {FEATURES.map((f) => (
+          <div key={f.title} className="flex items-start gap-3 rounded-2xl bg-card p-3.5 ring-1 ring-border/60">
+            <span className="inline-flex size-8 flex-none items-center justify-center rounded-lg bg-secondary">
+              <Icon icon={f.icon} className="size-4" />
+            </span>
+            <div className="min-w-0 leading-tight">
+              <div className="text-[13px] font-medium">{f.title}</div>
+              <div className="mt-1 text-[12px] text-muted-foreground">{f.body}</div>
+            </div>
+          </div>
+        ))}
+      </div>
+
+      <div className="flex flex-wrap items-center gap-1.5 px-1 text-[12px] text-muted-foreground">
+        <span className="mr-1">In the chat:</span>
+        {COMMANDS.map((c) => (
+          <span key={c} className="rounded-md bg-secondary px-1.5 py-0.5 font-mono text-[11.5px] text-foreground">
+            {c}
+          </span>
+        ))}
+        <span className="ml-1">or the buttons under the message box.</span>
+      </div>
     </div>
   );
 }

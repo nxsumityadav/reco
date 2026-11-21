@@ -109,6 +109,8 @@ export interface RunnerStatus {
 export interface TelegramStatus {
   configured: boolean;
   bot?: string | null;
+  botName?: string | null;
+  level?: "all" | "needs_me";
   chat?: string | null;
   code?: string | null;
   error?: string | null;
@@ -244,6 +246,8 @@ export class Api {
     this.req<{ settings: Settings; memory: string[] }>("/onboarding", { method: "POST", body: JSON.stringify(body) });
   telegram = () => this.req<TelegramStatus>("/telegram");
   telegramUnpair = () => this.req<TelegramStatus>("/telegram/unpair", { method: "POST" });
+  telegramTest = () => this.req<{ ok: boolean }>("/telegram/test", { method: "POST" });
+  telegramLevel = (level: "all" | "needs_me") => this.req<TelegramStatus>("/telegram/level", { method: "POST", body: JSON.stringify({ level }) });
   /** Hands the Reco account session to the runner (null on sign-out). */
   setCloud = (s: { url: string; token: string; anonKey?: string } | null) => this.req<{ ok: boolean }>("/cloud", { method: "POST", body: JSON.stringify(s ?? {}) });
   patchSettings = (patch: Partial<Settings>) => this.req<Settings>("/settings", { method: "PATCH", body: JSON.stringify(patch) });
