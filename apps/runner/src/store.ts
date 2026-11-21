@@ -141,6 +141,8 @@ export interface Settings {
   onboarded: boolean;
   /** "cloud": Reco's own connector keys (needs a Reco account); "own": the user's keys. */
   keysMode?: "cloud" | "own";
+  /** On Reco Cloud: the browser Reco uses on this Mac. "chrome" (default) or a Steel cloud browser. */
+  browserMode?: "chrome" | "steel";
   /** Reco's own models (Sarvam, a daily ₹ allowance) or the user's own keys. */
   modelsMode?: "cloud" | "own";
   /** The Telegram chat Reco reports to (paired with a one-time code). */

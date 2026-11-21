@@ -362,12 +362,13 @@ export function CaseRoute() {
           </div>
         ) : (
           <div className="flex min-h-0 w-[300px] flex-1 flex-col">
-            <Rail c={c} files={data.files} tab={tab} setTab={setTab} hasBrowser={!!browserRow} version={version} site={browserRow?.site ?? ""} onPreview={setPreview} onExpandBrowser={() => setBrowserFull(true)} />
+            <Rail yourTurn={data.thread.some((r) => r.type === "handoff" && r.status === "pending")} c={c} files={data.files} tab={tab} setTab={setTab} hasBrowser={!!browserRow} version={version} site={browserRow?.site ?? ""} onPreview={setPreview} onExpandBrowser={() => setBrowserFull(true)} />
           </div>
         )}
       </aside>
       {browserRow && (
         <BrowserFull
+          yourTurn={data.thread.some((r) => r.type === "handoff" && r.status === "pending")}
           caseId={c.id}
           open={browserFull}
           version={version}
@@ -909,6 +910,7 @@ function Rail({
   site,
   onPreview,
   onExpandBrowser,
+  yourTurn,
 }: {
   c: CaseRow;
   files: FileMeta[];
@@ -919,6 +921,7 @@ function Rail({
   site: string;
   onPreview: (id: string) => void;
   onExpandBrowser: () => void;
+  yourTurn?: boolean;
 }) {
   const yours = files.filter((f) => f.origin === "you");
   const made = files.filter((f) => f.origin === "reco");
@@ -942,7 +945,7 @@ function Rail({
 
       <div className="min-h-0 flex-1 overflow-y-auto">
         {tab === "browser" && hasBrowser ? (
-          <BrowserDocked caseId={c.id} version={version} site={site} onExpand={onExpandBrowser} />
+          <BrowserDocked caseId={c.id} version={version} site={site} onExpand={onExpandBrowser} yourTurn={yourTurn} />
         ) : tab === "details" ? (
           <div className="flex flex-col gap-6 px-4 pt-3 pb-6">
             <div className="flex flex-col items-start gap-3 rounded-card bg-background p-3">

@@ -6,7 +6,9 @@
 //   POST /reco-connect/files/sign {op, path}    a short-lived URL to put/get/delete one file
 //                                               under users/<their id>/ in Reco's bucket
 //
-// Every route is rate-limited per person. Secrets: RECO_COMPOSIO_API_KEY, RECO_TINYFISH_API_KEY,
+//   POST /reco-connect/browser/session|release  a Steel cloud browser (session link only, never the key)
+//
+// Every route is rate-limited per person. Secrets: RECO_COMPOSIO_API_KEY, RECO_TINYFISH_API_KEY, RECO_STEEL_API_KEY,
 // RECO_STORAGE_ENDPOINT, RECO_STORAGE_BUCKET, RECO_STORAGE_KEY_ID, RECO_STORAGE_SECRET,
 // RECO_SUPABASE_SECRET_KEY (optional). SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY are provided.
 import { createClient } from "jsr:@supabase/supabase-js@2";
@@ -66,6 +68,26 @@ Deno.serve(async (req) => {
     const target = `${storage.base}/${key.split("/").map(encodeURIComponent).join("/")}?X-Amz-Expires=600`;
     const signed = await storage.aws.sign(new Request(target, { method }), { aws: { signQuery: true } });
     return json({ url: signed.url, method });
+  }
+
+  // Cloud browser (Steel): a session started with Reco's key; the app gets only the session's own
+  // short-lived connect link. Sessions end by themselves after 15 minutes.
+  if (path === "/browser/session" && req.method === "POST") {
+    if (!(await hit(`browser:${uid}`, 3))) return json({ error: { message: "Too many cloud browsers at once. Try again in a minute." } }, 429);
+    const r = await fetch("https://api.steel.dev/v1/sessions", {
+      method: "POST",
+      headers: { "steel-api-key": env("RECO_STEEL_API_KEY"), "content-type": "application/json" },
+      body: JSON.stringify({ timeout: 15 * 60_000 }),
+    });
+    const s = (await r.json().catch(() => ({}))) as { id?: string; websocketUrl?: string };
+    if (!r.ok || !s.id || !s.websocketUrl || /apiKey=/.test(s.websocketUrl)) return json({ error: { message: "Couldn't start a cloud browser" } }, 502);
+    return json({ id: s.id, websocketUrl: s.websocketUrl });
+  }
+  if (path === "/browser/release" && req.method === "POST") {
+    const { id } = (await req.json().catch(() => ({}))) as { id?: string };
+    if (!id || !/^[0-9a-f-]{36}$/.test(id)) return json({ error: { message: "Bad session" } }, 400);
+    await fetch(`https://api.steel.dev/v1/sessions/${id}/release`, { method: "POST", headers: { "steel-api-key": env("RECO_STEEL_API_KEY"), "content-type": "application/json" }, body: "{}" });
+    return json({ ok: true });
   }
 
   // Composio, pinned to this person.

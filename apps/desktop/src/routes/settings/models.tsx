@@ -599,7 +599,6 @@ function RecoModels() {
           <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-secondary">
             <div className={cn("h-full rounded-full transition-[width] duration-500", pct >= 90 ? "bg-destructive" : "bg-primary")} style={{ width: `${pct}%` }} />
           </div>
-          <p className="mt-3 text-[12.5px] leading-relaxed text-muted-foreground">Reco picks the model for you. It reads text and photos, and it's tuned for Indian brands and languages.</p>
         </div>
       )}
     </div>

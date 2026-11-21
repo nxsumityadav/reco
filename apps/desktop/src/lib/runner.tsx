@@ -86,6 +86,7 @@ export interface Settings {
   prefs: Prefs;
   onboarded: boolean;
   keysMode?: "cloud" | "own";
+  browserMode?: "chrome" | "steel";
   modelsMode?: "cloud" | "own";
 }
 

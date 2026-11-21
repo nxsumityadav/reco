@@ -31,7 +31,7 @@ export function ConnectorsSettings() {
   const cloud = (state?.settings.keysMode ?? "cloud") === "cloud";
   const [tab, setTab] = useState<Tab>("apps");
   // On Reco Cloud, search, the browser and file storage come with it: only apps and Telegram to set up.
-  const shown = cloud ? tabs.filter((t) => t.id === "apps" || t.id === "telegram") : tabs;
+  const shown = cloud ? tabs.filter((t) => t.id === "apps" || t.id === "telegram" || t.id === "browser") : tabs;
   useEffect(() => {
     if (!shown.some((t) => t.id === tab)) setTab("apps");
   }, [cloud]);
@@ -72,7 +72,7 @@ export function ConnectorsSettings() {
 
       {tab === "apps" && <AppsTab cloud={cloud} composioLast4={keys.composio} onEditKey={() => setEditing({ id: "composio", name: "Composio", site: "composio.dev" })} />}
       {tab === "telegram" && <TelegramTab last4={keys.telegram} onSaved={onKeyChanged} />}
-      {tab === "browser" && <ServiceList services={browserProviders} keys={keys} onEdit={setEditing} />}
+      {tab === "browser" && (cloud ? <CloudBrowserTab /> : <ServiceList services={browserProviders} keys={keys} onEdit={setEditing} />)}
       {tab === "search" && <ServiceList services={searchProviders} keys={keys} onEdit={setEditing} />}
       {tab === "files" && <FileStorageTab onSaved={reload} />}
 
@@ -385,5 +385,52 @@ function KeysMode() {
         }}
       />
     </label>
+  );
+}
+
+/** Reco Cloud: which browser Reco uses on this Mac. Chrome by default; Steel runs in the cloud. */
+function CloudBrowserTab() {
+  const { api, state, refresh } = useRunner();
+  const mode = state?.settings.browserMode ?? "chrome";
+  const choose = async (m: "chrome" | "steel") => {
+    if (m === mode) return;
+    await api?.patchSettings({ browserMode: m });
+    await refresh();
+  };
+  const options = [
+    { id: "chrome" as const, logo: "chrome", name: "Chrome on this Mac", note: "Default. You can watch and take over any time." },
+    { id: "steel" as const, logo: "steel", name: "Steel cloud browser", note: "Runs in the cloud. Included with Reco Cloud." },
+  ];
+  return (
+    <div className="grid gap-3" role="radiogroup" aria-label="Browser">
+      {options.map((o) => (
+        <button
+          key={o.id}
+          type="button"
+          role="radio"
+          aria-checked={mode === o.id}
+          onClick={() => void choose(o.id)}
+          className={cn(
+            "lift flex items-center gap-3.5 rounded-2xl bg-card px-4 py-3.5 text-left ring-1",
+            mode === o.id ? "ring-2 ring-primary" : "ring-border/60 hover:bg-accent/40",
+          )}
+        >
+          <BrandLogo id={o.logo} name={o.name} className="size-9 rounded-[10px]" />
+          <div className="min-w-0 flex-1 leading-tight">
+            <div className="text-[14px] font-medium">{o.name}</div>
+            <div className="mt-1 text-[12px] text-muted-foreground">{o.note}</div>
+          </div>
+          <span
+            className={cn(
+              "inline-flex size-4 flex-none items-center justify-center rounded-full border",
+              mode === o.id ? "border-primary bg-primary text-primary-foreground" : "border-input",
+            )}
+          >
+            {mode === o.id && <Icon icon={Tick02Icon} className="size-2.5" strokeWidth={3} />}
+          </span>
+        </button>
+      ))}
+      <p className="px-1 text-[12px] text-muted-foreground">When your Mac is off, Reco Cloud uses the Steel browser either way.</p>
+    </div>
   );
 }

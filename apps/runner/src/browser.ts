@@ -25,8 +25,8 @@ function run(bin: string, args: string[], timeoutMs = 45_000): Promise<string> {
  * labelled tab, so many cases never open many browser windows. All commands go through one queue:
  * switch to the case's tab, then act, so two cases can't type into each other's pages.
  */
-const SESSION = "reco";
-const base = ["--session", SESSION, "--headed"];
+const SESSION = process.env.RECO_BROWSER_SESSION ?? "reco";
+const base = ["--session", SESSION, ...(process.env.RECO_BROWSER_HEADLESS ? [] : ["--headed"])];
 let queue: Promise<unknown> = Promise.resolve();
 function exclusive<T>(fn: () => Promise<T>): Promise<T> {
   const p = queue.then(fn, fn);
@@ -75,11 +75,43 @@ export function refreshShot(caseId: string, shotsDir: string) {
  * Type one of the user's details into whatever field has focus in the case's tab. The value comes
  * straight from the vault and is never shown to the model.
  */
+/** In a page: is a field selected (input, text area, editable area, or a field inside an iframe)? */
+const EDITABLE =
+  "(() => { const e = document.activeElement; if (!e || e === document.body || e === document.documentElement) return 'none'; " +
+  "const t = e.tagName; return t === 'INPUT' || t === 'TEXTAREA' || t === 'SELECT' || t === 'IFRAME' || e.isContentEditable ? 'field' : 'none'; })()";
+
+/**
+ * The tab where the person selected a field. Brand sites often open their form in a new tab, so
+ * this isn't always the case's own tab: look at the tab in front first, then the case's tab, then
+ * the rest (newest first).
+ */
+async function tabWithField(bin: string, caseId: string): Promise<string | null> {
+  const list = await run(bin, [...base, "tab", "list"], 15_000);
+  const tabs = [...list.matchAll(/^(→)?\s*\[(t\d+)\]\s*(\S*)/gm)].map((m) => ({ id: m[2], front: !!m[1], label: m[3] }));
+  const label = labelOf(caseId);
+  const order = [
+    ...tabs.filter((t) => t.front),
+    ...tabs.filter((t) => !t.front && t.label === label),
+    ...tabs.filter((t) => !t.front && t.label !== label).reverse(),
+  ];
+  for (const t of order) {
+    await run(bin, [...base, "tab", t.id], 15_000);
+    const out = await run(bin, [...base, "eval", EDITABLE], 10_000).catch(() => "");
+    if (/field/.test(out)) return t.id;
+  }
+  return null;
+}
+
+/**
+ * Type one of the user's details into the field they selected in Reco's Chrome. The value comes
+ * straight from the vault and is never shown to the model.
+ */
 export function typeIntoFocused(caseId: string, value: string, shotsDir: string) {
   const bin = findAgentBrowser();
   if (!bin) return Promise.reject(new Error("agent-browser isn't installed"));
   return exclusive(async () => {
-    await useTab(bin, caseId);
+    const tab = await tabWithField(bin, caseId);
+    if (!tab) throw new Error("Click the field in Chrome first, then tap the detail to type into it.");
     await run(bin, [...base, "keyboard", "type", value], 20_000);
     return screenshot(bin, caseId, shotsDir).catch(() => null);
   });

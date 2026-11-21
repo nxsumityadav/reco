@@ -1,4 +1,5 @@
 import {
+  Add01Icon,
   ArrowExpandIcon,
   ArrowRight01Icon,
   Attachment01Icon,
@@ -9,14 +10,20 @@ import {
   FolderOpenIcon,
   Globe02Icon,
   Loading03Icon,
-  SecurityCheckIcon,
+  Location01Icon,
   Mail01Icon,
+  MapsLocation01Icon,
   McpServerIcon,
   PencilEdit02Icon,
-  Tick02Icon,
   Refresh01Icon,
+  SecurityCheckIcon,
+  SecurityLockIcon,
+  SmartPhone01Icon,
+  Tick02Icon,
+  UserIcon,
 } from "@hugeicons/core-free-icons";
 import { useEffect, useRef, useState } from "react";
+import { useNavigate } from "react-router";
 import { toast } from "sonner";
 import { fileIcon } from "@/components/file-preview";
 import { Markdown } from "@/components/markdown";
@@ -360,25 +367,32 @@ export function BrowserCard({
 }
 
 /**
- * Under the browser picture: Refresh, and your details as chips. Click a field in Reco's Chrome,
- * then a chip: Reco types that detail there from your private details. The AI never sees it.
+ * Typing your private details into Reco's Chrome: click a field there, then a detail here. Hidden
+ * until it's needed: it opens by itself when Reco hands the browser to you (a login, an OTP, a form
+ * step), and otherwise sits behind one small link. The AI never sees these values.
  */
-function BrowserTools({ caseId }: { caseId: string }) {
+function BrowserTools({ caseId, yourTurn = false }: { caseId: string; yourTurn?: boolean }) {
   const { api, state } = useRunner();
+  const navigate = useNavigate();
   const [busy, setBusy] = useState<string | null>(null);
+  const [open, setOpen] = useState(yourTurn);
+  useEffect(() => {
+    if (yourTurn) setOpen(true);
+  }, [yourTurn]);
   const saved = new Set(state?.runner.vault ?? []);
   const profile = state?.settings.profile;
   const fields = [
-    { id: "name", label: "Name", has: !!profile?.name },
-    { id: "email", label: "Email", has: !!profile?.email || saved.has("email") },
-    { id: "phone", label: "Phone", has: saved.has("phone") },
-    { id: "address", label: "Address", has: saved.has("address") },
-    { id: "pin_code", label: "PIN", has: saved.has("pin_code") },
+    { id: "name", label: "Name", icon: UserIcon, has: !!profile?.name },
+    { id: "email", label: "Email", icon: Mail01Icon, has: !!profile?.email || saved.has("email") },
+    { id: "phone", label: "Phone", icon: SmartPhone01Icon, has: saved.has("phone") },
+    { id: "address", label: "Address", icon: Location01Icon, has: saved.has("address") },
+    { id: "pin_code", label: "PIN code", icon: MapsLocation01Icon, has: saved.has("pin_code") },
   ] as const;
-  const act = async (id: string, fn: () => Promise<unknown>) => {
+  const act = async (id: string, label: string, fn: () => Promise<unknown>) => {
     setBusy(id);
     try {
       await fn();
+      if (id !== "refresh") toast(`Typed your ${label.toLowerCase()}`);
     } catch (e) {
       toast.error(errorText(e));
     } finally {
@@ -386,39 +400,70 @@ function BrowserTools({ caseId }: { caseId: string }) {
     }
   };
   if (!api) return null;
+
+  if (!open) {
+    return (
+      <button type="button" onClick={() => setOpen(true)} className="inline-flex items-center gap-1.5 self-start px-1 text-[12px] text-muted-foreground hover:text-foreground">
+        <Icon icon={SecurityLockIcon} className="size-3.5" />
+        Fill a field myself
+      </button>
+    );
+  }
+
   return (
-    <div className="flex flex-wrap items-center gap-1.5">
-      <span className="mr-0.5 text-[12px] text-muted-foreground">Fill in</span>
-      {fields.map((f) => (
+    <div className="rounded-xl bg-background p-3 ring-1 ring-border/60 animate-in fade-in slide-in-from-top-1 duration-200">
+      <div className="flex items-center gap-2">
+        <Icon icon={SecurityLockIcon} className="size-3.5 text-success" />
+        <span className="min-w-0 flex-1 text-[12.5px] font-medium">{yourTurn ? "Your turn in the browser" : "Fill from your private details"}</span>
         <button
-          key={f.id}
           type="button"
           disabled={!!busy}
-          title={f.has ? `Type your ${f.label.toLowerCase()} into the field you clicked in Chrome` : `Add your ${f.label.toLowerCase()} in Settings → Profile`}
-          onClick={() => void act(f.id, () => api.browserFill(caseId, f.id))}
-          className={cn(
-            "inline-flex h-7 items-center gap-1 rounded-full px-2.5 text-[12px] transition-colors disabled:opacity-60",
-            f.has ? "bg-secondary text-foreground hover:bg-accent" : "bg-transparent text-muted-foreground ring-1 ring-border hover:text-foreground",
-          )}
+          aria-label="Refresh the picture"
+          title="Refresh the picture"
+          onClick={() => void act("refresh", "", () => api.browserRefresh(caseId))}
+          className="inline-flex size-6 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground"
         >
-          {busy === f.id && <Icon icon={Loading03Icon} className="size-3 animate-spin" />}
-          {f.label}
+          <Icon icon={busy === "refresh" ? Loading03Icon : Refresh01Icon} className={cn("size-3.5", busy === "refresh" && "animate-spin")} />
         </button>
-      ))}
-      <button
-        type="button"
-        disabled={!!busy}
-        onClick={() => void act("refresh", () => api.browserRefresh(caseId))}
-        className="ml-auto inline-flex h-7 items-center gap-1 rounded-full px-2.5 text-[12px] text-muted-foreground hover:bg-accent hover:text-foreground"
-      >
-        <Icon icon={busy === "refresh" ? Loading03Icon : Refresh01Icon} className={cn("size-3.5", busy === "refresh" && "animate-spin")} />
-        Refresh
-      </button>
+        {!yourTurn && (
+          <button type="button" aria-label="Hide" title="Hide" onClick={() => setOpen(false)} className="inline-flex size-6 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground">
+            <Icon icon={Cancel01Icon} className="size-3.5" />
+          </button>
+        )}
+      </div>
+      <p className="mt-1 text-[12px] leading-relaxed text-muted-foreground">Click a field in Chrome on your Mac, then tap what to type there.</p>
+      <div className="mt-2.5 flex flex-wrap gap-1.5">
+        {fields.map((f) =>
+          f.has ? (
+            <button
+              key={f.id}
+              type="button"
+              disabled={!!busy}
+              onClick={() => void act(f.id, f.label, () => api.browserFill(caseId, f.id))}
+              className="inline-flex h-7 items-center gap-1.5 rounded-lg bg-secondary px-2.5 text-[12px] font-medium transition-colors hover:bg-accent disabled:opacity-60"
+            >
+              <Icon icon={busy === f.id ? Loading03Icon : f.icon} className={cn("size-3.5", busy === f.id && "animate-spin")} />
+              {f.label}
+            </button>
+          ) : (
+            <button
+              key={f.id}
+              type="button"
+              onClick={() => navigate("/settings/profile")}
+              title={`Add your ${f.label.toLowerCase()} in Profile`}
+              className="inline-flex h-7 items-center gap-1 rounded-lg border border-dashed border-border px-2.5 text-[12px] text-muted-foreground hover:border-foreground/30 hover:text-foreground"
+            >
+              <Icon icon={Add01Icon} className="size-3" />
+              {f.label}
+            </button>
+          ),
+        )}
+      </div>
     </div>
   );
 }
 
-export function BrowserFull({ caseId, open, version, site, onClose, onDock }: { caseId: string; open: boolean; version: number; site: string; onClose: () => void; onDock: () => void }) {
+export function BrowserFull({ caseId, open, version, site, onClose, onDock, yourTurn }: { caseId: string; open: boolean; version: number; site: string; onClose: () => void; onDock: () => void; yourTurn?: boolean }) {
   const { api } = useRunner();
   return (
     <Dialog open={open} onOpenChange={(o) => !o && onClose()}>
@@ -440,15 +485,14 @@ export function BrowserFull({ caseId, open, version, site, onClose, onDock }: { 
           {api && <img src={api.shotUrl(caseId, version)} alt="" className="mx-auto block max-w-full" />}
         </div>
         <div className="flex-none px-4 pt-2.5 pb-3">
-          <BrowserTools caseId={caseId} />
-          <p className="mt-2 text-[12px] text-muted-foreground">Reco uses one Chrome window on this Mac, a tab per case. Click into it any time to take control.</p>
+          <BrowserTools caseId={caseId} yourTurn={yourTurn} />
         </div>
       </DialogContent>
     </Dialog>
   );
 }
 
-export function BrowserDocked({ caseId, version, site, onExpand }: { caseId: string; version: number; site: string; onExpand: () => void }) {
+export function BrowserDocked({ caseId, version, site, onExpand, yourTurn }: { caseId: string; version: number; site: string; onExpand: () => void; yourTurn?: boolean }) {
   const { api } = useRunner();
   return (
     <div className="flex flex-col gap-3 px-3 pt-1 pb-4">
@@ -461,8 +505,7 @@ export function BrowserDocked({ caseId, version, site, onExpand }: { caseId: str
       <div className="overflow-hidden rounded-xl bg-background ring-1 ring-border/60">
         {api && <img src={api.shotUrl(caseId, version)} alt="" className="block w-full" />}
       </div>
-      <BrowserTools caseId={caseId} />
-      <p className="px-1 text-[12px] leading-relaxed text-muted-foreground">Take control in the Chrome window on your Mac. Click a field there, then a detail above to fill it.</p>
+      <BrowserTools caseId={caseId} yourTurn={yourTurn} />
     </div>
   );
 }
