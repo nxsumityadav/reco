@@ -51,7 +51,7 @@ export type Row = { id: string; at: string } & (
   | { type: "question"; question: string; why?: string; options: string[]; acceptFiles?: boolean; answer?: string; status: "pending" | "answered" | "skipped" }
   | { type: "approval"; tool: string; channel: Channel; title: string; args: Record<string, unknown>; reason: string; status: "pending" | "approved" | "declined" }
   | { type: "artifact"; fileId: string; name: string; caption?: string }
-  | { type: "browser"; site: string; status: "live" | "paused" | "done"; steps: { label: string; done: boolean }[] }
+  | { type: "browser"; site: string; status: "live" | "paused" | "done"; steps: { label: string; done: boolean }[]; live?: string; steel?: { id: string; key: string } }
   | { type: "handoff"; reason: string; status: "pending" | "done" }
   | {
       type: "plan";
@@ -229,6 +229,7 @@ export class Api {
   };
   file = (id: string) => this.req<FileMeta & { text: string }>(`/files/${id}`);
   rawUrl = (id: string) => `${this.conn.url}/files/${id}/raw?token=${this.conn.token}`;
+  recordingUrl = (caseId: string, rowId?: string) => `${this.conn.url}/cases/${caseId}/recording?token=${this.conn.token}${rowId ? `&row=${rowId}` : ""}`;
   shotUrl = (caseId: string, v: number) => `${this.conn.url}/cases/${caseId}/shot?token=${this.conn.token}&v=${v}`;
   memory = () => this.req<{ files: { path: string; content: string }[]; log: { at: string; path: string; by: string }[] }>("/memory");
   saveMemory = (path: string, content: string) => this.req("/memory", { method: "PUT", body: JSON.stringify({ path, content }) });

@@ -201,6 +201,12 @@ export function createServer(opts: { store: Store; runner: () => Runner; token: 
   });
 
   // Live browser screenshot
+  // A cloud browser session's recording (HLS); the app's player reads the signed segment links in it.
+  app.get("/cases/:id/recording", async (c) => {
+    const m3u8 = await opts.runner().recording(c.req.param("id"), c.req.query("row") || undefined).catch(() => null);
+    if (!m3u8) return c.body(null, 404);
+    return new Response(m3u8, { headers: { "content-type": "application/vnd.apple.mpegurl", "cache-control": "no-store" } });
+  });
   app.get("/cases/:id/shot", (c) => {
     const p = opts.runner().shot(c.req.param("id"));
     if (!existsSync(p)) return c.body(null, 404);

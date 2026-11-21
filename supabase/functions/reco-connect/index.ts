@@ -7,6 +7,7 @@
 //                                               under users/<their id>/ in Reco's bucket
 //
 //   POST /reco-connect/browser/session|release  a Steel cloud browser (session link only, never the key)
+//   POST /reco-connect/browser/recording         that session's recording, for the person who ran it
 //
 // Every route is rate-limited per person. Secrets: RECO_COMPOSIO_API_KEY, RECO_TINYFISH_API_KEY, RECO_STEEL_API_KEY,
 // RECO_STORAGE_ENDPOINT, RECO_STORAGE_BUCKET, RECO_STORAGE_KEY_ID, RECO_STORAGE_SECRET,
@@ -32,6 +33,14 @@ const storage = env("RECO_STORAGE_KEY_ID")
       base: `${env("RECO_STORAGE_ENDPOINT").replace(/\/$/, "")}/${env("RECO_STORAGE_BUCKET")}`,
     }
   : null;
+
+/** A short key tying a Steel session to the person who started it (HMAC of both). */
+async function recKey(sessionId: string, uid: string) {
+  const secret = env("RECO_CLOUD_RUNNER_SECRET") || env("SUPABASE_SERVICE_ROLE_KEY");
+  const k = await crypto.subtle.importKey("raw", new TextEncoder().encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  const sig = new Uint8Array(await crypto.subtle.sign("HMAC", k, new TextEncoder().encode(`${sessionId}:${uid}`)));
+  return Array.from(sig.slice(0, 16), (b) => b.toString(16).padStart(2, "0")).join("");
+}
 
 async function hit(bucket: string, limit: number) {
   const { data } = await admin.rpc("cloud_rate_hit", { p_bucket: bucket, p_limit: limit });
@@ -79,9 +88,18 @@ Deno.serve(async (req) => {
       headers: { "steel-api-key": env("RECO_STEEL_API_KEY"), "content-type": "application/json" },
       body: JSON.stringify({ timeout: 15 * 60_000 }),
     });
-    const s = (await r.json().catch(() => ({}))) as { id?: string; websocketUrl?: string };
+    const s = (await r.json().catch(() => ({}))) as { id?: string; websocketUrl?: string; debugUrl?: string };
     if (!r.ok || !s.id || !s.websocketUrl || /apiKey=/.test(s.websocketUrl)) return json({ error: { message: "Couldn't start a cloud browser" } }, 502);
-    return json({ id: s.id, websocketUrl: s.websocketUrl });
+    // debugUrl: Steel's live view (watch or take control); it carries its own viewer token.
+    // recKey: proves later that this session's recording belongs to this person.
+    return json({ id: s.id, websocketUrl: s.websocketUrl, debugUrl: s.debugUrl ?? null, recKey: await recKey(s.id, uid) });
+  }
+  if (path === "/browser/recording" && req.method === "POST") {
+    const { id, key } = (await req.json().catch(() => ({}))) as { id?: string; key?: string };
+    if (!id || !key || key !== (await recKey(id, uid))) return json({ error: { message: "Not found" } }, 404);
+    const r = await fetch(`https://api.steel.dev/v1/sessions/${id}/hls`, { headers: { "steel-api-key": env("RECO_STEEL_API_KEY") } });
+    if (!r.ok) return json({ error: { message: r.status === 404 ? "The recording isn't ready yet" : "Couldn't get the recording" } }, r.status === 404 ? 404 : 502);
+    return new Response(await r.text(), { headers: { "content-type": "application/vnd.apple.mpegurl" } });
   }
   if (path === "/browser/release" && req.method === "POST") {
     const { id } = (await req.json().catch(() => ({}))) as { id?: string };

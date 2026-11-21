@@ -366,15 +366,23 @@ export class Runner {
                 const row = s.push(id, { type: "browser", site: "Cloud browser", status: "live", steps: [] });
                 this.emit({ type: "case", caseId: id });
                 const steel = await this.steelSession();
+                s.updateRow(id, row.id, { live: steel.debugUrl, steel: { id: steel.id, key: steel.recKey } } as Partial<ThreadRow>);
+                this.emit({ type: "case", caseId: id });
                 return cdpBrowser({
                   bin: findAgentBrowser()!,
                   cdpUrl: steel.websocketUrl,
                   session: `reco-steel-${id}`,
+                  live: steel.debugUrl,
                   onPage: (url) => {
                     s.updateRow(id, row.id, { site: hostOf(url) } as Partial<ThreadRow>);
                     this.emit({ type: "case", caseId: id });
                   },
-                  onClose: () => this.releaseSteel(steel.id),
+                  onClose: async () => {
+                    await this.releaseSteel(steel.id);
+                    // The live view stops; the recording is ready a few seconds later.
+                    s.updateRow(id, row.id, { status: "done", live: undefined } as Partial<ThreadRow>);
+                    this.emit({ type: "case", caseId: id });
+                  },
                 });
               },
             }
@@ -664,11 +672,24 @@ export class Runner {
     this.cloud = next;
   }
   /** A Steel session from reco-connect: its id and a short-lived connect link (never Reco's key). */
-  private async steelSession(): Promise<{ id: string; websocketUrl: string }> {
+  private async steelSession(): Promise<{ id: string; websocketUrl: string; debugUrl: string; recKey: string }> {
     const res = await fetch(`${this.connectBase}/browser/session`, { method: "POST", headers: { authorization: `Bearer ${this.cloud?.token ?? ""}`, "content-type": "application/json" }, body: "{}" });
-    const j = (await res.json().catch(() => ({}))) as { id?: string; websocketUrl?: string; error?: { message?: string } };
+    const j = (await res.json().catch(() => ({}))) as { id?: string; websocketUrl?: string; debugUrl?: string; recKey?: string; error?: { message?: string } };
     if (!res.ok || !j.id || !j.websocketUrl) throw new Error(j.error?.message ?? `Couldn't start the cloud browser (${res.status})`);
-    return { id: j.id, websocketUrl: j.websocketUrl };
+    return { id: j.id, websocketUrl: j.websocketUrl, debugUrl: j.debugUrl ?? "", recKey: j.recKey ?? "" };
+  }
+
+  /** The recording of a case's last cloud-browser session, as an HLS playlist (null until it's ready). */
+  async recording(caseId: string, rowId?: string): Promise<string | null> {
+    const rows = this.store.thread(caseId).filter((t): t is Extract<ThreadRow, { type: "browser" }> => t.type === "browser" && !!t.steel);
+    const row = rowId ? rows.find((t) => t.id === rowId) : rows.at(-1);
+    if (!row?.steel || !this.cloud) return null;
+    const res = await fetch(`${this.connectBase}/browser/recording`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${this.cloud.token}`, "content-type": "application/json" },
+      body: JSON.stringify(row.steel),
+    });
+    return res.ok ? res.text() : null;
   }
   private async releaseSteel(id: string) {
     await fetch(`${this.connectBase}/browser/release`, { method: "POST", headers: { authorization: `Bearer ${this.cloud?.token ?? ""}`, "content-type": "application/json" }, body: JSON.stringify({ id }) }).catch(() => {});

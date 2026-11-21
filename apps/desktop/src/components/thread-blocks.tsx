@@ -6,6 +6,7 @@ import {
   Brain02Icon,
   BrowserIcon,
   Cancel01Icon,
+  Copy01Icon,
   File01Icon,
   FolderOpenIcon,
   Globe02Icon,
@@ -15,6 +16,7 @@ import {
   MapsLocation01Icon,
   McpServerIcon,
   PencilEdit02Icon,
+  PlayIcon,
   Refresh01Icon,
   SecurityCheckIcon,
   SecurityLockIcon,
@@ -463,8 +465,110 @@ function BrowserTools({ caseId, yourTurn = false }: { caseId: string; yourTurn?:
   );
 }
 
-export function BrowserFull({ caseId, open, version, site, onClose, onDock, yourTurn }: { caseId: string; open: boolean; version: number; site: string; onClose: () => void; onDock: () => void; yourTurn?: boolean }) {
+/** What the browser panel shows: Steel's live player, earlier sessions to replay, or Chrome's picture. */
+export interface BrowserMedia {
+  live?: string;
+  /** Finished cloud-browser sessions in this case, newest first. */
+  sessions?: { rowId: string; at: string; site: string }[];
+}
+
+function BrowserView({ caseId, version, media, tall }: { caseId: string; version: number; media?: BrowserMedia; tall?: boolean }) {
   const { api } = useRunner();
+  const [playing, setPlaying] = useState<string | null>(null);
+  if (!api) return null;
+  const frame = cn("w-full rounded-xl bg-black ring-1 ring-border/60", tall ? "min-h-[360px] flex-1" : "aspect-[16/10]");
+  const sessions = media?.sessions ?? [];
+
+  return (
+    <div className={cn("flex flex-col gap-3", tall && "min-h-0 flex-1")}>
+      {media?.live && !playing ? (
+        // Steel's own player: watch, and click into it to take over.
+        <div className={cn("relative flex flex-col", tall && "min-h-0 flex-1")}>
+          <iframe title="Live browser" src={media.live} className={frame} allow="clipboard-read; clipboard-write" />
+          <div className="pointer-events-none absolute top-2 left-2 flex items-center gap-1.5 rounded-full bg-black/60 px-2 py-0.5 text-[11px] font-medium text-white">
+            <span className="size-1.5 animate-pulse rounded-full bg-red-500" /> Live
+          </div>
+          <button
+            type="button"
+            aria-label="Copy live link"
+            title="Copy live link (anyone with it can watch until the session ends)"
+            onClick={() => {
+              void navigator.clipboard.writeText(`${media.live}${media.live!.includes("?") ? "&" : "?"}interactive=false`);
+              toast("Live link copied", { description: "Anyone with it can watch until the session ends." });
+            }}
+            className="absolute top-2 right-2 inline-flex size-7 items-center justify-center rounded-lg bg-black/60 text-white/80 hover:text-white"
+          >
+            <Icon icon={Copy01Icon} className="size-3.5" />
+          </button>
+        </div>
+      ) : playing ? (
+        <video
+          key={playing}
+          src={api.recordingUrl(caseId, playing)}
+          controls
+          autoPlay
+          onError={() => toast("That recording isn't ready yet. Try again in a few seconds.")}
+          className={frame}
+        />
+      ) : (
+        <img src={api.shotUrl(caseId, version)} alt="" className={cn("block max-w-full", tall ? "mx-auto" : "w-full rounded-xl ring-1 ring-border/60")} />
+      )}
+
+      {sessions.length > 0 && (
+        <div>
+          <div className="mb-1 flex items-center justify-between px-1 text-[12px] text-muted-foreground">
+            <span>Earlier sessions</span>
+            {playing && (
+              <button type="button" onClick={() => setPlaying(null)} className="hover:text-foreground">
+                {media?.live ? "Back to live" : "Close"}
+              </button>
+            )}
+          </div>
+          <div className="grid gap-0.5">
+            {sessions.map((x) => (
+              <button
+                key={x.rowId}
+                type="button"
+                onClick={() => setPlaying(x.rowId)}
+                className={cn(
+                  "flex items-center gap-2.5 rounded-lg px-2 py-1.5 text-left text-[12.5px] transition-colors hover:bg-accent",
+                  playing === x.rowId && "bg-accent",
+                )}
+              >
+                <Icon icon={PlayIcon} className="size-3.5 text-muted-foreground" />
+                <span className="min-w-0 flex-1 truncate">{x.site || "Cloud browser"}</span>
+                <span className="flex-none text-[11.5px] text-muted-foreground tabular-nums">
+                  {new Date(x.at).toLocaleString(undefined, { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" })}
+                </span>
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+export function BrowserFull({
+  caseId,
+  open,
+  version,
+  site,
+  onClose,
+  onDock,
+  yourTurn,
+  media,
+}: {
+  caseId: string;
+  open: boolean;
+  version: number;
+  site: string;
+  onClose: () => void;
+  onDock: () => void;
+  yourTurn?: boolean;
+  media?: BrowserMedia;
+}) {
+  
   return (
     <Dialog open={open} onOpenChange={(o) => !o && onClose()}>
       <DialogContent className="flex h-[min(780px,88svh)] flex-col gap-0 overflow-hidden p-0 sm:max-w-[min(1100px,94vw)]" showCloseButton={false}>
@@ -481,8 +585,8 @@ export function BrowserFull({ caseId, open, version, site, onClose, onDock, your
             <Icon icon={Cancel01Icon} />
           </Button>
         </div>
-        <div className="min-h-0 flex-1 overflow-auto bg-background">
-          {api && <img src={api.shotUrl(caseId, version)} alt="" className="mx-auto block max-w-full" />}
+        <div className="flex min-h-0 flex-1 flex-col overflow-auto bg-background p-3">
+          <BrowserView caseId={caseId} version={version} media={media} tall />
         </div>
         <div className="flex-none px-4 pt-2.5 pb-3">
           <BrowserTools caseId={caseId} yourTurn={yourTurn} />
@@ -492,8 +596,8 @@ export function BrowserFull({ caseId, open, version, site, onClose, onDock, your
   );
 }
 
-export function BrowserDocked({ caseId, version, site, onExpand, yourTurn }: { caseId: string; version: number; site: string; onExpand: () => void; yourTurn?: boolean }) {
-  const { api } = useRunner();
+export function BrowserDocked({ caseId, version, site, onExpand, yourTurn, media }: { caseId: string; version: number; site: string; onExpand: () => void; yourTurn?: boolean; media?: BrowserMedia }) {
+  
   return (
     <div className="flex flex-col gap-3 px-3 pt-1 pb-4">
       <div className="flex items-center gap-2 px-1">
@@ -502,9 +606,7 @@ export function BrowserDocked({ caseId, version, site, onExpand, yourTurn }: { c
           <Icon icon={ArrowExpandIcon} />
         </Button>
       </div>
-      <div className="overflow-hidden rounded-xl bg-background ring-1 ring-border/60">
-        {api && <img src={api.shotUrl(caseId, version)} alt="" className="block w-full" />}
-      </div>
+      <BrowserView caseId={caseId} version={version} media={media} />
       <BrowserTools caseId={caseId} yourTurn={yourTurn} />
     </div>
   );
