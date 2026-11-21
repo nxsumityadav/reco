@@ -229,7 +229,7 @@ export class Api {
   };
   file = (id: string) => this.req<FileMeta & { text: string }>(`/files/${id}`);
   rawUrl = (id: string) => `${this.conn.url}/files/${id}/raw?token=${this.conn.token}`;
-  recordingUrl = (caseId: string) => `${this.conn.url}/cases/${caseId}/recording?token=${this.conn.token}`;
+  recordingUrl = (caseId: string, rowId?: string) => `${this.conn.url}/cases/${caseId}/recording?token=${this.conn.token}${rowId ? `&row=${rowId}` : ""}`;
   shotUrl = (caseId: string, v: number) => `${this.conn.url}/cases/${caseId}/shot?token=${this.conn.token}&v=${v}`;
   memory = () => this.req<{ files: { path: string; content: string }[]; log: { at: string; path: string; by: string }[] }>("/memory");
   saveMemory = (path: string, content: string) => this.req("/memory", { method: "PUT", body: JSON.stringify({ path, content }) });

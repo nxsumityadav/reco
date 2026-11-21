@@ -678,11 +678,9 @@ export class Runner {
   }
 
   /** The recording of a case's last cloud-browser session, as an HLS playlist (null until it's ready). */
-  async recording(caseId: string): Promise<string | null> {
-    const row = this.store
-      .thread(caseId)
-      .filter((t): t is Extract<ThreadRow, { type: "browser" }> => t.type === "browser" && !!t.steel)
-      .at(-1);
+  async recording(caseId: string, rowId?: string): Promise<string | null> {
+    const rows = this.store.thread(caseId).filter((t): t is Extract<ThreadRow, { type: "browser" }> => t.type === "browser" && !!t.steel);
+    const row = rowId ? rows.find((t) => t.id === rowId) : rows.at(-1);
     if (!row?.steel || !this.cloud) return null;
     const res = await fetch(`${this.connectBase}/browser/recording`, {
       method: "POST",

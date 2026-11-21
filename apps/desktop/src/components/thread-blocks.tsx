@@ -31,7 +31,6 @@ import { fileIcon } from "@/components/file-preview";
 import { Markdown } from "@/components/markdown";
 import { SparkSpinner, shimmerText } from "@/components/spark-spinner";
 import { FileTypeIcon } from "@/components/file-type-icon";
-import { Segmented } from "@/components/segmented";
 import { Icon, type IconData } from "@/components/icon";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
@@ -466,80 +465,86 @@ function BrowserTools({ caseId, yourTurn = false }: { caseId: string; yourTurn?:
   );
 }
 
-/** What the browser panel shows: Steel's live view, its recording afterwards, or Chrome's picture. */
+/** What the browser panel shows: Steel's live player, earlier sessions to replay, or Chrome's picture. */
 export interface BrowserMedia {
   live?: string;
-  recorded?: boolean;
+  /** Finished cloud-browser sessions in this case, newest first. */
+  sessions?: { rowId: string; at: string; site: string }[];
 }
 
 function BrowserView({ caseId, version, media, tall }: { caseId: string; version: number; media?: BrowserMedia; tall?: boolean }) {
   const { api } = useRunner();
-  const [control, setControl] = useState(false);
-  const [replay, setReplay] = useState(false);
+  const [playing, setPlaying] = useState<string | null>(null);
   if (!api) return null;
-  if (media?.live) {
-    const src = control ? media.live : `${media.live}${media.live.includes("?") ? "&" : "?"}interactive=false`;
-    return (
-      <div className="flex min-h-0 flex-1 flex-col gap-2">
-        <div className="flex items-center gap-2">
-          <span className="inline-flex items-center gap-1.5 text-[12px] text-muted-foreground">
-            <span className="size-1.5 animate-pulse rounded-full bg-destructive" /> Live
-          </span>
-          <span className="ml-auto" />
-          <Segmented
-            size="sm"
-            ariaLabel="Watch or take control"
-            value={control ? "control" : "watch"}
-            options={[
-              { value: "watch", label: "Watch" },
-              { value: "control", label: "Take control" },
-            ]}
-            onChange={(v) => setControl(v === "control")}
-          />
-          <Button
-            variant="ghost"
-            size="icon-sm"
-            className="text-muted-foreground"
+  const frame = cn("w-full rounded-xl bg-black ring-1 ring-border/60", tall ? "min-h-[360px] flex-1" : "aspect-[16/10]");
+  const sessions = media?.sessions ?? [];
+
+  return (
+    <div className={cn("flex flex-col gap-3", tall && "min-h-0 flex-1")}>
+      {media?.live && !playing ? (
+        // Steel's own player: watch, and click into it to take over.
+        <div className={cn("relative flex flex-col", tall && "min-h-0 flex-1")}>
+          <iframe title="Live browser" src={media.live} className={frame} allow="clipboard-read; clipboard-write" />
+          <div className="pointer-events-none absolute top-2 left-2 flex items-center gap-1.5 rounded-full bg-black/60 px-2 py-0.5 text-[11px] font-medium text-white">
+            <span className="size-1.5 animate-pulse rounded-full bg-red-500" /> Live
+          </div>
+          <button
+            type="button"
             aria-label="Copy live link"
             title="Copy live link (anyone with it can watch until the session ends)"
             onClick={() => {
               void navigator.clipboard.writeText(`${media.live}${media.live!.includes("?") ? "&" : "?"}interactive=false`);
               toast("Live link copied", { description: "Anyone with it can watch until the session ends." });
             }}
+            className="absolute top-2 right-2 inline-flex size-7 items-center justify-center rounded-lg bg-black/60 text-white/80 hover:text-white"
           >
-            <Icon icon={Copy01Icon} />
-          </Button>
+            <Icon icon={Copy01Icon} className="size-3.5" />
+          </button>
         </div>
-        <iframe
-          key={src}
-          title="Live browser"
-          src={src}
-          className={cn("w-full rounded-xl bg-black ring-1 ring-border/60", tall ? "min-h-0 flex-1" : "aspect-[16/10]")}
-          allow="clipboard-read; clipboard-write"
+      ) : playing ? (
+        <video
+          key={playing}
+          src={api.recordingUrl(caseId, playing)}
+          controls
+          autoPlay
+          onError={() => toast("That recording isn't ready yet. Try again in a few seconds.")}
+          className={frame}
         />
-      </div>
-    );
-  }
-  if (media?.recorded && replay) {
-    return (
-      <video
-        src={api.recordingUrl(caseId)}
-        controls
-        autoPlay
-        onError={() => toast("The recording isn't ready yet. Try again in a few seconds.")}
-        className={cn("w-full rounded-xl bg-black ring-1 ring-border/60", tall ? "min-h-0 flex-1" : "aspect-[16/10]")}
-      />
-    );
-  }
-  return (
-    <div className="flex flex-col gap-2">
-      {media?.recorded && (
-        <Button variant="secondary" size="sm" className="self-start" onClick={() => setReplay(true)}>
-          <Icon icon={PlayIcon} className="size-3.5" />
-          Watch recording
-        </Button>
+      ) : (
+        <img src={api.shotUrl(caseId, version)} alt="" className={cn("block max-w-full", tall ? "mx-auto" : "w-full rounded-xl ring-1 ring-border/60")} />
       )}
-      <img src={api.shotUrl(caseId, version)} alt="" className={cn("block max-w-full", tall ? "mx-auto" : "w-full rounded-xl ring-1 ring-border/60")} />
+
+      {sessions.length > 0 && (
+        <div>
+          <div className="mb-1 flex items-center justify-between px-1 text-[12px] text-muted-foreground">
+            <span>Earlier sessions</span>
+            {playing && (
+              <button type="button" onClick={() => setPlaying(null)} className="hover:text-foreground">
+                {media?.live ? "Back to live" : "Close"}
+              </button>
+            )}
+          </div>
+          <div className="grid gap-0.5">
+            {sessions.map((x) => (
+              <button
+                key={x.rowId}
+                type="button"
+                onClick={() => setPlaying(x.rowId)}
+                className={cn(
+                  "flex items-center gap-2.5 rounded-lg px-2 py-1.5 text-left text-[12.5px] transition-colors hover:bg-accent",
+                  playing === x.rowId && "bg-accent",
+                )}
+              >
+                <Icon icon={PlayIcon} className="size-3.5 text-muted-foreground" />
+                <span className="min-w-0 flex-1 truncate">{x.site || "Cloud browser"}</span>
+                <span className="flex-none text-[11.5px] text-muted-foreground tabular-nums">
+                  {new Date(x.at).toLocaleString(undefined, { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" })}
+                </span>
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
     </div>
   );
 }

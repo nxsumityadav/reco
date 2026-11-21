@@ -100,7 +100,15 @@ export function CaseRoute() {
   // A browser that starts mid-run opens full size the first time.
   const browserRow = data?.thread.findLast((r): r is Extract<Row, { type: "browser" }> => r.type === "browser");
   // Steel: its live view while it runs, its recording after.
-  const browserMedia = browserRow ? { live: browserRow.status === "live" ? browserRow.live : undefined, recorded: !!browserRow.steel && browserRow.status === "done" } : undefined;
+  const browserMedia: BrowserMedia | undefined = browserRow
+    ? {
+        live: browserRow.status === "live" ? browserRow.live : undefined,
+        sessions: (data?.thread ?? [])
+          .filter((r): r is Extract<Row, { type: "browser" }> => r.type === "browser" && !!r.steel && r.status === "done")
+          .reverse()
+          .map((r) => ({ rowId: r.id, at: r.at, site: r.site })),
+      }
+    : undefined;
   const version = id ? caseVersion[id] ?? 0 : 0;
   useEffect(() => {
     setBrowserFull(false);
