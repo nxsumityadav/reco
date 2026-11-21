@@ -36,11 +36,11 @@ export default defineConfig({
   // (each attempt spends Reco Cloud money and counts against the person's daily cap).
   retries: { enabledInDev: false, default: { maxAttempts: 1 } },
   build: {
-    // agent-browser drives the Steel browser over CDP; its native binary is per-platform, so it's
+    // playwright-core drives the Steel browser over CDP; it finds its own files at run time, so it's
     // installed in the image rather than bundled.
-    external: ["agent-browser"],
+    external: ["agent-browser", "playwright-core"],
     extensions: [
-      additionalPackages({ packages: ["agent-browser@0.43.0"] }),
+      additionalPackages({ packages: ["playwright-core@1.65.1"] }),
       syncEnvVars(() => WORKER_ENV.filter((k) => process.env[k]).map((name) => ({ name, value: process.env[name]! }))),
     ],
   },

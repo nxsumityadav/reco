@@ -26,8 +26,10 @@ The logic is in `apps/runner/src/cloud/` (tested with `pnpm --filter @reco/runne
 only wires it to a host. Two hosts are ready:
 
 - **Vercel (free plan), in use.** `src/vercel.ts`, built by `scripts/build-vercel.mjs` with the Build
-  Output API (`vercel.json`). One check gets up to 4 of the function's 5 minutes. Vercel's functions
-  have no browser program, so website steps wait for the Mac; Gmail, search and replies work.
+  Output API (`vercel.json`). One check gets up to 4 of the function's 5 minutes. Websites open in a
+  **Steel** session (`RECO_STEEL_API_KEY`), driven over CDP with playwright-core and released when
+  the run ends. `POST /api/steel-check` (runner secret) opens consumerhelpline.gov.in through Steel
+  and reports it, to check the browser end to end. On the Mac, Chrome stays the browser.
 - **Trigger.dev**, `trigger.config.ts` + `src/trigger/chase.ts`, with the Steel browser. Trigger.dev
   doesn't allow deploys on the free plan for this org, so it's parked; `pnpm exec trigger deploy`
   switches to it if that changes.

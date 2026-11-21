@@ -1,13 +1,17 @@
 /**
- * Steel cloud browsers for cloud runs (the Mac's own Chrome isn't there when it's off). A session is
- * started the first time a run opens a page and released when the run ends.
- * https://docs.steel.dev — POST /v1/sessions, then CDP at wss://connect.steel.dev.
+ * Steel cloud browsers for cloud runs: the Mac's own Chrome isn't there when it's off.
+ *
+ * A Steel session is started the first time a run opens a page, driven over CDP with
+ * playwright-core (pure JavaScript, so it runs on Vercel's functions and on Trigger.dev alike), and
+ * released when the run ends, whatever happened, so Steel stops billing. Snapshots are Playwright's
+ * AI snapshots with refs like [ref=e3]; fill and click take the ref.
+ *
+ * https://docs.steel.dev: POST /v1/sessions, CDP at wss://connect.steel.dev, POST /v1/sessions/:id/release
  */
-import { createRequire } from "node:module";
 import type { BrowserSession } from "@reco/agent";
-import { cdpBrowser } from "../browser";
 
 const API = "https://api.steel.dev/v1";
+const SNAPSHOT_CHARS = 12_000;
 
 export interface SteelSession {
   id: string;
@@ -15,62 +19,108 @@ export interface SteelSession {
   release(): Promise<void>;
 }
 
-export async function startSteel(apiKey: string, f: typeof fetch = fetch): Promise<SteelSession> {
+export async function startSteel(apiKey: string, f: typeof fetch = fetch, connect = "wss://connect.steel.dev"): Promise<SteelSession> {
   const res = await f(`${API}/sessions`, {
     method: "POST",
     headers: { "steel-api-key": apiKey, "content-type": "application/json" },
-    // Ten minutes is plenty for one check; Steel ends it by itself after that.
+    // Steel ends a session by itself after this, even if a run never gets to release it.
     body: JSON.stringify({ timeout: 10 * 60_000, blockAds: true }),
     signal: AbortSignal.timeout(30_000),
   });
   if (!res.ok) throw new Error(`Couldn't start a cloud browser (Steel ${res.status}): ${(await res.text()).slice(0, 200)}`);
-  const s = (await res.json()) as { id: string; websocketUrl?: string };
-  const cdpUrl = s.websocketUrl?.includes("apiKey=") ? s.websocketUrl : `wss://connect.steel.dev?apiKey=${encodeURIComponent(apiKey)}&sessionId=${encodeURIComponent(s.id)}`;
+  const s = (await res.json()) as { id: string };
+  let released = false;
   return {
     id: s.id,
-    cdpUrl,
+    cdpUrl: `${connect}?apiKey=${encodeURIComponent(apiKey)}&sessionId=${encodeURIComponent(s.id)}`,
     release: async () => {
+      if (released) return;
+      released = true;
       await f(`${API}/sessions/${encodeURIComponent(s.id)}/release`, { method: "POST", headers: { "steel-api-key": apiKey }, signal: AbortSignal.timeout(15_000) }).catch(() => {});
     },
   };
 }
 
-/** agent-browser in the worker: AGENT_BROWSER_BIN, else the npm package's launcher. */
-export function agentBrowserBin(): string {
-  if (process.env.AGENT_BROWSER_BIN) return process.env.AGENT_BROWSER_BIN;
-  return createRequire(import.meta.url).resolve("agent-browser/bin/agent-browser.js");
+/** A Steel session's state, from Steel (for checking it really was released). */
+export async function steelStatus(apiKey: string, id: string, f: typeof fetch = fetch): Promise<string | null> {
+  const res = await f(`${API}/sessions/${encodeURIComponent(id)}`, { headers: { "steel-api-key": apiKey }, signal: AbortSignal.timeout(15_000) });
+  if (!res.ok) return null;
+  return ((await res.json()) as { status?: string }).status ?? null;
 }
 
+type Page = import("playwright-core").Page;
+type Browser = import("playwright-core").Browser;
+
 /**
- * A browser factory for the Runner: each case gets a Steel session on first use. `releaseAll`
- * ends them (call it when the run is over, whatever happened).
+ * A browser factory for the Runner: each case gets its own Steel session on first use. Call
+ * `releaseAll` when the run is over (the worker does, in its cleanup), whatever happened.
  */
-export function steelBrowsers(apiKey: string) {
-  const live: SteelSession[] = [];
-  let bin: string | null = null;
+export function steelBrowsers(apiKey: string, f: typeof fetch = fetch, connect?: string) {
+  const live: { session: SteelSession; browser?: Browser }[] = [];
+  const opened: string[] = [];
   return {
-    open(caseId: string, onPage: (url: string) => void): BrowserSession {
-      let inner: BrowserSession | null = null;
-      const get = async () => {
-        if (inner) return inner;
-        const s = await startSteel(apiKey);
-        live.push(s);
-        bin ??= agentBrowserBin();
-        inner = cdpBrowser({ bin, cdpUrl: s.cdpUrl, session: `reco-${caseId}-${s.id.slice(0, 8)}`, onPage, onClose: s.release });
-        return inner;
+    /** Steel session ids this run started (for logs and tests). */
+    sessions: () => opened.slice(),
+    open(_caseId: string, onPage: (url: string) => void): BrowserSession {
+      let page: Page | null = null;
+      let entry: (typeof live)[number] | null = null;
+      const get = async (): Promise<Page> => {
+        if (page) return page;
+        const session = await startSteel(apiKey, f, connect);
+        entry = { session };
+        live.push(entry);
+        opened.push(session.id);
+        const { chromium } = await import("playwright-core");
+        const browser = await chromium.connectOverCDP(session.cdpUrl, { timeout: 30_000 });
+        entry.browser = browser;
+        const context = browser.contexts()[0] ?? (await browser.newContext());
+        page = context.pages()[0] ?? (await context.newPage());
+        return page;
       };
+      const snapshot = async (p: Page) => {
+        const text = await p.ariaSnapshot({ mode: "ai" } as never);
+        const head = `Page: ${await p.title().catch(() => "")} (${p.url()})\nRefs look like [ref=e3]: pass e3 to fill or click.\n\n`;
+        return (head + text).slice(0, SNAPSHOT_CHARS);
+      };
+      const ref = (r: string) => r.replace(/^@/, "").replace(/^\[?ref=/, "").replace(/\]$/, "");
+      const settle = (p: Page) => p.waitForLoadState("domcontentloaded", { timeout: 15_000 }).catch(() => {});
       return {
-        open: async (url) => (await get()).open(url),
-        snapshot: async () => (await get()).snapshot(),
-        fill: async (ref, value) => (await get()).fill(ref, value),
-        click: async (ref) => (await get()).click(ref),
-        upload: async (ref, path) => (await get()).upload(ref, path),
+        async open(url) {
+          onPage(url);
+          const p = await get();
+          await p.goto(url, { waitUntil: "domcontentloaded", timeout: 45_000 });
+          return snapshot(p);
+        },
+        snapshot: async () => snapshot(await get()),
+        async fill(r, value) {
+          const p = await get();
+          await p.getByRef(ref(r)).fill(value, { timeout: 15_000 });
+          return snapshot(p);
+        },
+        async click(r) {
+          const p = await get();
+          await p.getByRef(ref(r)).click({ timeout: 15_000 });
+          await settle(p);
+          return snapshot(p);
+        },
+        upload: async () => "Uploading files isn't possible from the cloud: the user's files stay on their Mac. Leave this step for when the Mac is on.",
         liveUrl: () => null,
-        close: async () => inner?.close(),
+        async close() {
+          if (!entry) return;
+          await entry.browser?.close().catch(() => {});
+          await entry.session.release();
+          page = null;
+        },
       };
     },
+    /** Ends every Steel session this run started, so none keeps billing. */
     async releaseAll() {
-      await Promise.all(live.splice(0).map((s) => s.release()));
+      await Promise.all(
+        live.splice(0).map(async (e) => {
+          await e.browser?.close().catch(() => {});
+          await e.session.release();
+        }),
+      );
     },
   };
 }

@@ -6,15 +6,16 @@
  *   POST /api/session  a person's Telegram and brand mail while their Mac is off (from the tick
  *                    or the reco-telegram webhook)
  *
- * The logic is apps/runner/src/cloud (tested there). Vercel's functions have no browser program,
- * so cloud runs here use Gmail, search and the rest; website steps wait for the Mac.
+ * The logic is apps/runner/src/cloud (tested there). When a case needs a website, the browser is a
+ * Steel session (RECO_STEEL_API_KEY), driven over CDP and released when the run ends.
  * Env (Vercel → Settings → Environment Variables): SUPABASE_URL, SUPABASE_SECRET_KEY,
- * RECO_CLOUD_RUNNER_SECRET, RECO_COMPOSIO_API_KEY, RECO_TINYFISH_API_KEY.
+ * RECO_CLOUD_RUNNER_SECRET, RECO_COMPOSIO_API_KEY, RECO_TINYFISH_API_KEY, RECO_STEEL_API_KEY.
  */
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { waitUntil } from "@vercel/functions";
 import { restWorkerDb } from "@reco/runner/src/cloud/db";
-import { handleCase, handleSession, handleTick, type HttpDeps } from "@reco/runner/src/cloud/http";
+import { authorized, handleCase, handleSession, handleTick, type HttpDeps } from "@reco/runner/src/cloud/http";
+import { steelBrowsers, steelStatus } from "@reco/runner/src/cloud/steel";
 
 const env = (k: string) => process.env[k] ?? "";
 
@@ -27,17 +28,25 @@ function deps(origin: string): HttpDeps {
   return {
     secret,
     worker: () => restWorkerDb({ url: supabase, apikey: env("SUPABASE_SECRET_KEY"), token: env("SUPABASE_SECRET_KEY") }),
-    run: () => ({
+    run: () => {
+      // One Steel factory per run: sessions start only if the case opens a page, and all are released after.
+      const steel = env("RECO_STEEL_API_KEY") ? steelBrowsers(env("RECO_STEEL_API_KEY")) : null;
+      return {
       keys: {
         cloudUrl: `${supabase}/functions/v1/reco-cloud/v1`,
         runnerSecret: secret,
         composio: env("RECO_COMPOSIO_API_KEY") || undefined,
         tinyfish: env("RECO_TINYFISH_API_KEY") || undefined,
       },
-      browser: null,
+      browser: steel ? (caseId, onPage) => steel.open(caseId, onPage) : null,
+      cleanup: async () => {
+        await steel?.releaseAll();
+        if (steel?.sessions().length) console.log(JSON.stringify({ msg: "steel released", sessions: steel.sessions().length }));
+      },
       timeoutMs: RUN_MS,
       log: (msg, data) => console.log(JSON.stringify({ msg, ...data })),
-    }),
+      };
+    },
     dispatch: async (claim) => {
       const res = await fetch(`${env("RECO_CLOUD_BASE_URL") || origin}/api/case`, {
         method: "POST",
@@ -86,3 +95,25 @@ function node(handle: (req: Request, d: HttpDeps) => Promise<Response>) {
 export const tick = node(handleTick);
 export const runCase = node(handleCase);
 export const session = node(handleSession);
+
+/**
+ * POST /api/steel-check (runner secret): opens a harmless public page through Steel from here and
+ * reports what came back and whether the session was released. Proves the cloud browser works.
+ */
+export const steelCheck = node(async (req) => {
+  const j = (b: unknown, status = 200) => new Response(JSON.stringify(b), { status, headers: { "content-type": "application/json" } });
+  if (req.method !== "POST" || !authorized(req, env("RECO_CLOUD_RUNNER_SECRET"))) return j({ error: "Unauthorized" }, 401);
+  const key = env("RECO_STEEL_API_KEY");
+  if (!key) return j({ error: "RECO_STEEL_API_KEY is not set" }, 500);
+  const steel = steelBrowsers(key);
+  const t0 = Date.now();
+  try {
+    const snap = await steel.open("steel-check", () => {}).open("https://consumerhelpline.gov.in/");
+    return j({ ok: true, title: snap.split("\n")[0], refs: (snap.match(/\[ref=e\d+\]/g) ?? []).length, secs: (Date.now() - t0) / 1000 });
+  } catch (e) {
+    return j({ ok: false, error: e instanceof Error ? e.message.slice(0, 300) : String(e) }, 502);
+  } finally {
+    await steel.releaseAll();
+    for (const id of steel.sessions()) console.log(JSON.stringify({ msg: "steel-check", session: id.slice(0, 8), status: await steelStatus(key, id).catch(() => null) }));
+  }
+});
