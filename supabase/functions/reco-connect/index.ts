@@ -80,13 +80,14 @@ Deno.serve(async (req) => {
   }
 
   // Cloud browser (Steel): a session started with Reco's key; the app gets only the session's own
-  // short-lived connect link. Sessions end by themselves after 15 minutes.
+  // short-lived connect link. Sessions end by themselves after 15 minutes, or 3 idle.
   if (path === "/browser/session" && req.method === "POST") {
     if (!(await hit(`browser:${uid}`, 3))) return json({ error: { message: "Too many cloud browsers at once. Try again in a minute." } }, 429);
     const r = await fetch("https://api.steel.dev/v1/sessions", {
       method: "POST",
       headers: { "steel-api-key": env("RECO_STEEL_API_KEY"), "content-type": "application/json" },
-      body: JSON.stringify({ timeout: 15 * 60_000 }),
+      // inactivityTimeout: Steel ends a browser nobody has used for 3 minutes (the app ends it sooner).
+      body: JSON.stringify({ timeout: 15 * 60_000, inactivityTimeout: 3 * 60_000 }),
     });
     const s = (await r.json().catch(() => ({}))) as { id?: string; websocketUrl?: string; debugUrl?: string };
     if (!r.ok || !s.id || !s.websocketUrl || /apiKey=/.test(s.websocketUrl)) return json({ error: { message: "Couldn't start a cloud browser" } }, 502);

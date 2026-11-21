@@ -200,7 +200,18 @@ export function createServer(opts: { store: Store; runner: () => Runner; token: 
     return c.json({ ok: true });
   });
 
-  // Live browser screenshot
+  app.post("/cases/:id/browser/pointer", async (c) => {
+    const { x, y, dy } = await c.req.json<{ x: number; y: number; dy?: number }>();
+    if (![x, y].every((n) => typeof n === "number" && Number.isFinite(n)) || (dy !== undefined && (typeof dy !== "number" || !Number.isFinite(dy)))) throw new Error("Bad pointer");
+    await opts.runner().browserPointer(c.req.param("id"), { x, y, dy: dy === undefined ? undefined : Math.max(-2000, Math.min(2000, dy)) });
+    return c.json({ ok: true });
+  });
+  // The live picture of a case's cloud browser, refreshed by the Browser panel while it's open.
+  app.get("/cases/:id/browser/frame", async (c) => {
+    const p = await opts.runner().liveFrame(c.req.param("id")).catch(() => null);
+    if (!p || !existsSync(p)) return c.body(null, 404);
+    return new Response(readFileSync(p), { headers: { "content-type": "image/png", "cache-control": "no-store" } });
+  });
   // A cloud browser session's recording (HLS); the app's player reads the signed segment links in it.
   app.get("/cases/:id/recording", async (c) => {
     const m3u8 = await opts.runner().recording(c.req.param("id"), c.req.query("row") || undefined).catch(() => null);

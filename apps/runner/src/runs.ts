@@ -27,7 +27,7 @@ import {
   type Services,
 } from "@reco/agent";
 import { z } from "zod";
-import { cdpBrowser, findAgentBrowser, localBrowser, refreshShot, typeIntoFocused } from "./browser";
+import { cdpBrowser, type CdpBrowser, findAgentBrowser, localBrowser, refreshShot, typeIntoFocused } from "./browser";
 import { seedMemory } from "./onboarding";
 import { readUrl } from "./reader";
 import { canSee, readFile, VISION_ORDER, VISION_PROMPT, visionJpeg } from "./understand";
@@ -360,31 +360,9 @@ export class Runner {
           ? null
           : this.viaCloud && s.settings().browserMode === "steel" && findAgentBrowser()
           ? {
-              // Reco Cloud's Steel browser, chosen in Connectors → Browser: reco-connect starts a
-              // session with Reco's key and hands back only that session's short-lived connect link.
-              start: async (id) => {
-                const row = s.push(id, { type: "browser", site: "Cloud browser", status: "live", steps: [] });
-                this.emit({ type: "case", caseId: id });
-                const steel = await this.steelSession();
-                s.updateRow(id, row.id, { live: steel.debugUrl, steel: { id: steel.id, key: steel.recKey } } as Partial<ThreadRow>);
-                this.emit({ type: "case", caseId: id });
-                return cdpBrowser({
-                  bin: findAgentBrowser()!,
-                  cdpUrl: steel.websocketUrl,
-                  session: `reco-steel-${id}`,
-                  live: steel.debugUrl,
-                  onPage: (url) => {
-                    s.updateRow(id, row.id, { site: hostOf(url) } as Partial<ThreadRow>);
-                    this.emit({ type: "case", caseId: id });
-                  },
-                  onClose: async () => {
-                    await this.releaseSteel(steel.id);
-                    // The live view stops; the recording is ready a few seconds later.
-                    s.updateRow(id, row.id, { status: "done", live: undefined } as Partial<ThreadRow>);
-                    this.emit({ type: "case", caseId: id });
-                  },
-                });
-              },
+              // Reco Cloud's Steel browser, chosen in Connectors → Browser. One per case: later runs
+              // reuse it, and it's released as soon as Reco is done with it (it bills while open).
+              start: (id) => this.steelFor(id),
             }
           : findAgentBrowser()
         ? {
@@ -669,7 +647,9 @@ export class Runner {
     const next = s && s.url && s.token ? s : null;
     // Composio tools hold the token they were made with: remake them when it changes.
     if (next?.token !== this.cloud?.token && this.viaCloud) this.composio = null;
+    const first = !this.cloud && !!next;
     this.cloud = next;
+    if (first && !this.opts.onServer) void this.endOrphanSteel().catch(() => {});
   }
   /** A Steel session from reco-connect: its id and a short-lived connect link (never Reco's key). */
   private async steelSession(): Promise<{ id: string; websocketUrl: string; debugUrl: string; recKey: string }> {
@@ -693,6 +673,128 @@ export class Runner {
   }
   private async releaseSteel(id: string) {
     await fetch(`${this.connectBase}/browser/release`, { method: "POST", headers: { authorization: `Bearer ${this.cloud?.token ?? ""}`, "content-type": "application/json" }, body: JSON.stringify({ id }) }).catch(() => {});
+  }
+
+  /**
+   * Each case's open Steel browser. A case keeps one browser across runs (so a form half filled
+   * stays filled) and it's released once Reco is done: no browser step for a little while, the
+   * case isn't running, and the person isn't taking a turn in it.
+   */
+  private steel = new Map<string, { browser: CdpBrowser; steelId: string; rowId: string; createdAt: number; lastUsed: number; timer?: ReturnType<typeof setInterval> }>();
+  private steelStarting = new Map<string, Promise<CdpBrowser>>();
+
+  private steelFor(caseId: string): Promise<CdpBrowser> {
+    const cur = this.steel.get(caseId);
+    // Steel ends a session at 15 minutes: start a fresh one a little before that.
+    if (cur && !cur.browser.dead && Date.now() - cur.createdAt < STEEL_MAX_MS - 2 * 60_000) {
+      cur.lastUsed = Date.now();
+      return Promise.resolve(this.tracked(caseId, cur.browser));
+    }
+    const starting = this.steelStarting.get(caseId);
+    if (starting) return starting;
+    const p = (async () => {
+      if (cur) await this.endSteel(caseId);
+      const s = this.store;
+      const row = s.push(caseId, { type: "browser", site: "Cloud browser", status: "live", steps: [] });
+      this.emit({ type: "case", caseId });
+      let steel: Awaited<ReturnType<Runner["steelSession"]>>;
+      try {
+        steel = await this.steelSession();
+      } catch (e) {
+        s.updateRow(caseId, row.id, { status: "done" } as Partial<ThreadRow>);
+        throw e;
+      }
+      s.updateRow(caseId, row.id, { live: steel.debugUrl, steel: { id: steel.id, key: steel.recKey } } as Partial<ThreadRow>);
+      this.emit({ type: "case", caseId });
+      const browser = cdpBrowser({
+        bin: findAgentBrowser()!,
+        cdpUrl: steel.websocketUrl,
+        session: `reco-steel-${caseId}`,
+        live: steel.debugUrl,
+        onPage: (url) => {
+          s.updateRow(caseId, row.id, { site: hostOf(url) } as Partial<ThreadRow>);
+          this.emit({ type: "case", caseId });
+        },
+      });
+      const entry = { browser, steelId: steel.id, rowId: row.id, createdAt: Date.now(), lastUsed: Date.now(), timer: undefined as ReturnType<typeof setInterval> | undefined };
+      entry.timer = setInterval(() => void this.maybeEndSteel(caseId), 15_000);
+      entry.timer.unref?.();
+      this.steel.set(caseId, entry);
+      return this.tracked(caseId, browser);
+    })().finally(() => this.steelStarting.delete(caseId));
+    this.steelStarting.set(caseId, p);
+    return p;
+  }
+
+  /** The case's browser, noting each step so an idle one can be released. */
+  private tracked(caseId: string, b: CdpBrowser): CdpBrowser {
+    const touch = <T>(p: Promise<T>) => {
+      const e = this.steel.get(caseId);
+      if (e) e.lastUsed = Date.now();
+      return p.finally(() => {
+        const e = this.steel.get(caseId);
+        if (e) e.lastUsed = Date.now();
+      });
+    };
+    return {
+      open: (url) => touch(b.open(url)),
+      snapshot: () => touch(b.snapshot()),
+      fill: (ref, v) => touch(b.fill(ref, v)),
+      click: (ref) => touch(b.click(ref)),
+      upload: (ref, path) => b.upload(ref, path),
+      liveUrl: () => b.liveUrl(),
+      shot: (file) => b.shot(file),
+      typeFocused: (v) => touch(b.typeFocused(v)),
+      pointer: (e) => touch(b.pointer(e)),
+      get dead() {
+        return b.dead;
+      },
+      // A run finishing doesn't end the browser; the idle check does.
+      close: async () => {},
+    };
+  }
+
+  /** Release the case's browser once nothing needs it. */
+  private async maybeEndSteel(caseId: string) {
+    const e = this.steel.get(caseId);
+    if (!e) return;
+    const idle = Date.now() - e.lastUsed;
+    const theirTurn = this.store.thread(caseId).some((r) => r.type === "handoff" && r.status === "pending");
+    const c = this.store.case(caseId);
+    const over = Date.now() - e.createdAt >= STEEL_MAX_MS;
+    const done = !c || c.status === "resolved" || c.paused;
+    if (over || e.browser.dead || done) return this.endSteel(caseId);
+    if (theirTurn) return; // the person is working in it; Steel's own limit still applies
+    if (this.running.has(caseId) ? idle >= STEEL_IDLE_RUNNING_MS : idle >= STEEL_IDLE_MS) await this.endSteel(caseId);
+  }
+
+  /** Release the case's Steel browser now and mark its card finished (its recording follows). */
+  async endSteel(caseId: string) {
+    const e = this.steel.get(caseId);
+    if (!e) return;
+    this.steel.delete(caseId);
+    if (e.timer) clearInterval(e.timer);
+    await e.browser.close().catch(() => {});
+    await this.releaseSteel(e.steelId);
+    this.store.updateRow(caseId, e.rowId, { status: "done", live: undefined } as Partial<ThreadRow>);
+    this.emit({ type: "case", caseId });
+  }
+
+  /** Steel browsers this Mac left open (Reco quit or restarted): release them, close their cards. */
+  private async endOrphanSteel() {
+    for (const c of this.store.cases()) {
+      for (const r of this.store.thread(c.id)) {
+        if (r.type !== "browser" || r.status !== "live" || this.steel.get(c.id)?.rowId === r.id) continue;
+        if (r.steel?.id) await this.releaseSteel(r.steel.id);
+        this.store.updateRow(c.id, r.id, { status: "done", live: undefined } as Partial<ThreadRow>);
+      }
+    }
+  }
+
+  /** The case's open cloud browser, if it has one (for the Browser panel). */
+  cloudBrowser(caseId: string): CdpBrowser | null {
+    const e = this.steel.get(caseId);
+    return e && !e.browser.dead ? e.browser : null;
   }
 
   /** Reco Cloud connectors (Composio, search, storage) through reco-connect, for a signed-in person. */
@@ -1345,8 +1447,27 @@ export class Runner {
 
   /** Take a fresh picture of the case's browser tab. */
   async refreshShot(caseId: string) {
-    await refreshShot(caseId, this.store.p("shots"));
+    const cloud = this.cloudBrowser(caseId);
+    if (cloud) await cloud.shot(this.shot(caseId));
+    else await refreshShot(caseId, this.store.p("shots"));
     this.emit({ type: "case", caseId });
+  }
+
+  /** The person clicks or scrolls in the panel's picture of the cloud browser. */
+  async browserPointer(caseId: string, e: { x: number; y: number; dy?: number }) {
+    const cloud = this.cloudBrowser(caseId);
+    if (!cloud) throw new Error("The cloud browser has closed.");
+    await cloud.pointer(e);
+    this.store.audit(caseId, "user_browser_input", { kind: e.dy ? "scroll" : "click" });
+  }
+
+  /** The live picture of the case's cloud browser (null when it has none open). */
+  async liveFrame(caseId: string): Promise<string | null> {
+    const cloud = this.cloudBrowser(caseId);
+    if (!cloud) return null;
+    mkdirSync(this.store.p("shots"), { recursive: true });
+    await cloud.shot(this.shot(caseId));
+    return this.shot(caseId);
   }
 
   /**
@@ -1358,7 +1479,10 @@ export class Runner {
     const value =
       field === "name" ? profile.name : field === "email" ? this.secrets.vault.email || profile.email : this.secrets.vault[field];
     if (!value) throw new Error(`Add your ${field === "pin_code" ? "PIN code" : field} in Settings → Profile first.`);
-    await typeIntoFocused(caseId, value, this.store.p("shots"));
+    const cloud = this.cloudBrowser(caseId);
+    if (cloud) {
+      if (!(await cloud.typeFocused(value))) throw new Error("Click the field in the live view first, then tap the detail to type into it.");
+    } else await typeIntoFocused(caseId, value, this.store.p("shots"));
     this.store.audit(caseId, "user_filled_detail", { field });
     this.emit({ type: "case", caseId });
   }
@@ -1372,6 +1496,13 @@ function friendlyError(msg: string) {
 }
 
 type PlanRow = Extract<ThreadRow, { type: "plan" }>;
+
+/** Steel's hard limit for one session (reco-connect asks for 15 minutes). */
+const STEEL_MAX_MS = 15 * 60_000;
+/** Release a case's cloud browser after this long without a browser step, once its run is over… */
+const STEEL_IDLE_MS = 60_000;
+/** …or, while the run is still thinking, after this long. */
+const STEEL_IDLE_RUNNING_MS = 4 * 60_000;
 
 /** How often the mail watcher looks for brand replies (no AI involved). */
 const MAIL_EVERY_MS = Math.max(Number(process.env.RECO_MAIL_CHECK_MINUTES) || 5, 1) * 60_000;

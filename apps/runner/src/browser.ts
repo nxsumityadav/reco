@@ -181,17 +181,37 @@ export function localBrowser(caseId: string, shotsDir: string, onShot: (file: st
  * agent-browser over CDP, so the agent sees the same snapshots and refs as with Chrome. The cloud
  * worker drives Steel with playwright-core instead (cloud/steel.ts): no native binary there.
  */
-export function cdpBrowser(o: { bin: string; cdpUrl: string; session: string; live?: string; onPage?: (url: string) => void; onClose?: () => Promise<void> }): BrowserSession {
+/** A cloud browser session, plus what the Browser panel needs from it. */
+export interface CdpBrowser extends BrowserSession {
+  /** A picture of the page in front, for the panel's live view. */
+  shot(file: string): Promise<void>;
+  /** Type into the field the person selected (from the panel), in whichever tab has it. */
+  typeFocused(value: string): Promise<boolean>;
+  /** The person's click or scroll on the panel's picture; x and y are fractions of the page. */
+  pointer(e: { x: number; y: number; dy?: number }): Promise<void>;
+  /** True once the browser can't be reached (Steel ended it): start a new one. */
+  readonly dead: boolean;
+}
+
+export function cdpBrowser(o: { bin: string; cdpUrl: string; session: string; live?: string; onPage?: (url: string) => void; onClose?: () => Promise<void> }): CdpBrowser {
   const args = ["--session", o.session, "--cdp", o.cdpUrl];
   let q: Promise<unknown> = Promise.resolve();
+  let dead = false;
+  let closed = false;
+  const lost = (e: unknown) => {
+    if (/websocket|ECONNREFUSED|ECONNRESET|closed|disconnected|not connected|Target.*closed|404|410/i.test(String((e as Error)?.message ?? e))) dead = true;
+    throw e;
+  };
   const step = (cmd: string[]) => {
     const p = q.then(async () => {
       if (cmd.length) await run(o.bin, [...args, ...cmd], 60_000);
       return (await withFrames(o.bin, args, await run(o.bin, [...args, "snapshot", "-i"], 60_000))).slice(0, 12_000);
     });
     q = p.catch(() => {});
-    return p;
+    return p.catch(lost);
   };
+  // One picture at a time; callers share the one in flight.
+  let shooting: Promise<void> | null = null;
   return {
     async open(url) {
       o.onPage?.(url);
@@ -202,7 +222,52 @@ export function cdpBrowser(o: { bin: string; cdpUrl: string; session: string; li
     click: (ref) => step(["click", ref]),
     upload: async () => "Uploading files isn't possible from the cloud: the user's files stay on their Mac. Leave this step for when the Mac is on.",
     liveUrl: () => o.live ?? null,
+    shot(file) {
+      shooting ??= run(o.bin, [...args, "screenshot", file], 20_000)
+        .then(() => undefined)
+        .catch(lost)
+        .finally(() => (shooting = null));
+      return shooting;
+    },
+    typeFocused(value) {
+      const p = q.then(async () => {
+        const list = await run(o.bin, [...args, "tab", "list"], 15_000);
+        const tabs = [...list.matchAll(/^(→)?\s*\[(t\d+)\]/gm)].map((m) => ({ id: m[2], front: !!m[1] }));
+        for (const t of [...tabs.filter((t) => t.front), ...tabs.filter((t) => !t.front).reverse()]) {
+          if (!t.front) await run(o.bin, [...args, "tab", t.id], 15_000);
+          const out = await run(o.bin, [...args, "eval", EDITABLE], 10_000).catch(() => "");
+          if (/field/.test(out)) {
+            await run(o.bin, [...args, "keyboard", "type", value], 20_000);
+            return true;
+          }
+        }
+        return false;
+      });
+      q = p.catch(() => {});
+      return p.catch(lost);
+    },
+    pointer(e) {
+      const p = q.then(async () => {
+        const size = await run(o.bin, [...args, "eval", "JSON.stringify([innerWidth, innerHeight])"], 10_000);
+        const [w, h] = JSON.parse(JSON.parse(size.trim())) as [number, number];
+        const x = Math.round(Math.min(Math.max(e.x, 0), 1) * w);
+        const y = Math.round(Math.min(Math.max(e.y, 0), 1) * h);
+        await run(o.bin, [...args, "mouse", "move", String(x), String(y)], 10_000);
+        if (e.dy) await run(o.bin, [...args, "mouse", "wheel", String(Math.round(e.dy))], 10_000);
+        else {
+          await run(o.bin, [...args, "mouse", "down"], 10_000);
+          await run(o.bin, [...args, "mouse", "up"], 10_000);
+        }
+      });
+      q = p.catch(() => {});
+      return p.catch(lost);
+    },
+    get dead() {
+      return dead;
+    },
     async close() {
+      if (closed) return;
+      closed = true;
       await run(o.bin, [...args, "close"], 15_000).catch(() => "");
       await o.onClose?.();
     },

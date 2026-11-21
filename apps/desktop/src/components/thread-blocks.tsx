@@ -24,7 +24,7 @@ import {
   Tick02Icon,
   UserIcon,
 } from "@hugeicons/core-free-icons";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router";
 import { toast } from "sonner";
 import { fileIcon } from "@/components/file-preview";
@@ -433,7 +433,7 @@ function BrowserTools({ caseId, yourTurn = false }: { caseId: string; yourTurn?:
           </button>
         )}
       </div>
-      <p className="mt-1 text-[12px] leading-relaxed text-muted-foreground">Click a field in Chrome on your Mac, then tap what to type there.</p>
+      <p className="mt-1 text-[12px] leading-relaxed text-muted-foreground">Click a field in the browser, then tap what to type there.</p>
       <div className="mt-2.5 flex flex-wrap gap-1.5">
         {fields.map((f) =>
           f.has ? (
@@ -472,6 +472,128 @@ export interface BrowserMedia {
   sessions?: { rowId: string; at: string; site: string }[];
 }
 
+/**
+ * A cloud browser, live. Steel's own player goes on top once it shows a frame (click into it to
+ * take over). Steel's player only connects once per session, so whenever it can't (the panel was
+ * reopened, or it times out), Reco's own picture of the page shows instead, refreshed every second
+ * or so; clicks and scrolls on it reach the page too.
+ */
+function LiveBrowser({ caseId, live, className, tall }: { caseId: string; live: string; className: string; tall?: boolean }) {
+  const { api } = useRunner();
+  const ref = useRef<HTMLIFrameElement>(null);
+  const [player, setPlayer] = useState<"connecting" | "ready" | "failed">("connecting");
+  const [frame, setFrame] = useState<string | null>(null);
+  const src = useMemo(() => {
+    const u = new URL(live);
+    u.searchParams.set("hideOverlay", "true");
+    return u.toString();
+  }, [live]);
+
+  // Steel's player tells its parent how it's doing.
+  useEffect(() => {
+    setPlayer("connecting");
+    const onMessage = (e: MessageEvent) => {
+      if (e.source !== ref.current?.contentWindow || typeof e.data?.type !== "string") return;
+      if (e.data.type === "steel:ready") setPlayer("ready");
+      else if (["steel:error", "steel:disconnected", "steel:session-ended"].includes(e.data.type)) setPlayer("failed");
+    };
+    window.addEventListener("message", onMessage);
+    const t = setTimeout(() => setPlayer((p) => (p === "connecting" ? "failed" : p)), 10_000);
+    return () => {
+      window.removeEventListener("message", onMessage);
+      clearTimeout(t);
+    };
+  }, [src]);
+
+  // Reco's own picture, while the player isn't showing: load each frame fully before swapping.
+  useEffect(() => {
+    if (!api || player === "ready") return;
+    let stop = false;
+    let n = 0;
+    let url: string | null = null;
+    const tick = async () => {
+      while (!stop) {
+        if (document.visibilityState === "visible") {
+          try {
+            const r = await fetch(api.frameUrl(caseId, n++), { cache: "no-store" });
+            if (r.ok) {
+              const next = URL.createObjectURL(await r.blob());
+              if (stop) URL.revokeObjectURL(next);
+              else {
+                setFrame(next);
+                if (url) URL.revokeObjectURL(url);
+                url = next;
+              }
+            }
+          } catch {
+            /* the next tick tries again */
+          }
+        }
+        await new Promise((r) => setTimeout(r, 1200));
+      }
+    };
+    void tick();
+    return () => {
+      stop = true;
+      if (url) URL.revokeObjectURL(url);
+    };
+  }, [api, caseId, player]);
+
+  const point = (e: { x: number; y: number; dy?: number }) => api?.browserPointer(caseId, e).catch((err) => toast.error(errorText(err)));
+  const at = (el: HTMLElement, cx: number, cy: number) => {
+    const r = el.getBoundingClientRect();
+    return { x: (cx - r.left) / r.width, y: (cy - r.top) / r.height };
+  };
+
+  return (
+    <div className={cn("relative flex flex-col overflow-hidden", tall && "min-h-0 flex-1")}>
+      <div className={cn(className, "relative overflow-hidden")}>
+        {frame && player !== "ready" && (
+          <img
+            src={frame}
+            alt="The cloud browser"
+            draggable={false}
+            onClick={(e) => void point(at(e.currentTarget, e.clientX, e.clientY))}
+            onWheel={(e) => void point({ ...at(e.currentTarget, e.clientX, e.clientY), dy: e.deltaY })}
+            className="absolute inset-0 size-full cursor-pointer object-contain"
+          />
+        )}
+        {!frame && player !== "ready" && (
+          <div className="absolute inset-0 flex items-center justify-center gap-2 text-[12px] text-white/70">
+            <Icon icon={Loading03Icon} className="size-3.5 animate-spin" /> Connecting
+          </div>
+        )}
+        {player !== "failed" && (
+          <iframe
+            ref={ref}
+            title="Live browser"
+            src={src}
+            allow="clipboard-read; clipboard-write"
+            className={cn("absolute inset-0 size-full transition-opacity", player === "ready" ? "opacity-100" : "pointer-events-none opacity-0")}
+          />
+        )}
+      </div>
+      <div className="pointer-events-none absolute top-2 left-2 flex items-center gap-1.5 rounded-full bg-black/60 px-2 py-0.5 text-[11px] font-medium text-white">
+        <span className="size-1.5 animate-pulse rounded-full bg-red-500" /> Live
+      </div>
+      <button
+        type="button"
+        aria-label="Copy live link"
+        title="Copy live link (anyone with it can watch until the session ends)"
+        onClick={() => {
+          const u = new URL(live);
+          u.searchParams.set("interactive", "false");
+          void navigator.clipboard.writeText(u.toString());
+          toast("Live link copied", { description: "Anyone with it can watch until the session ends." });
+        }}
+        className="absolute top-2 right-2 inline-flex size-7 items-center justify-center rounded-lg bg-black/60 text-white/80 hover:text-white"
+      >
+        <Icon icon={Copy01Icon} className="size-3.5" />
+      </button>
+    </div>
+  );
+}
+
 function BrowserView({ caseId, version, media, tall }: { caseId: string; version: number; media?: BrowserMedia; tall?: boolean }) {
   const { api } = useRunner();
   const [playing, setPlaying] = useState<string | null>(null);
@@ -482,25 +604,7 @@ function BrowserView({ caseId, version, media, tall }: { caseId: string; version
   return (
     <div className={cn("flex flex-col gap-3", tall && "min-h-0 flex-1")}>
       {media?.live && !playing ? (
-        // Steel's own player: watch, and click into it to take over.
-        <div className={cn("relative flex flex-col", tall && "min-h-0 flex-1")}>
-          <iframe title="Live browser" src={media.live} className={frame} allow="clipboard-read; clipboard-write" />
-          <div className="pointer-events-none absolute top-2 left-2 flex items-center gap-1.5 rounded-full bg-black/60 px-2 py-0.5 text-[11px] font-medium text-white">
-            <span className="size-1.5 animate-pulse rounded-full bg-red-500" /> Live
-          </div>
-          <button
-            type="button"
-            aria-label="Copy live link"
-            title="Copy live link (anyone with it can watch until the session ends)"
-            onClick={() => {
-              void navigator.clipboard.writeText(`${media.live}${media.live!.includes("?") ? "&" : "?"}interactive=false`);
-              toast("Live link copied", { description: "Anyone with it can watch until the session ends." });
-            }}
-            className="absolute top-2 right-2 inline-flex size-7 items-center justify-center rounded-lg bg-black/60 text-white/80 hover:text-white"
-          >
-            <Icon icon={Copy01Icon} className="size-3.5" />
-          </button>
-        </div>
+        <LiveBrowser caseId={caseId} live={media.live} className={frame} tall={tall} />
       ) : playing ? (
         <video
           key={playing}

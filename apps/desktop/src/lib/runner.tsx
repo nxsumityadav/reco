@@ -215,6 +215,7 @@ export class Api {
     this.req(`/cases/${id}/rows/${row}/decide`, { method: "POST", body: JSON.stringify({ approved, args }) });
   browserRefresh = (id: string) => this.req(`/cases/${id}/browser/refresh`, { method: "POST" });
   browserFill = (id: string, field: string) => this.req(`/cases/${id}/browser/fill`, { method: "POST", body: JSON.stringify({ field }) });
+  browserPointer = (id: string, e: { x: number; y: number; dy?: number }) => this.req(`/cases/${id}/browser/pointer`, { method: "POST", body: JSON.stringify(e) });
   connected = (id: string, row: string, connected: boolean) =>
     this.req(`/cases/${id}/rows/${row}/connected`, { method: "POST", body: JSON.stringify({ connected }) });
   plan = (id: string, row: string, approved: boolean, plan?: string, note?: string) =>
@@ -230,6 +231,7 @@ export class Api {
   file = (id: string) => this.req<FileMeta & { text: string }>(`/files/${id}`);
   rawUrl = (id: string) => `${this.conn.url}/files/${id}/raw?token=${this.conn.token}`;
   recordingUrl = (caseId: string, rowId?: string) => `${this.conn.url}/cases/${caseId}/recording?token=${this.conn.token}${rowId ? `&row=${rowId}` : ""}`;
+  frameUrl = (caseId: string, n: number) => `${this.conn.url}/cases/${caseId}/browser/frame?token=${this.conn.token}&n=${n}`;
   shotUrl = (caseId: string, v: number) => `${this.conn.url}/cases/${caseId}/shot?token=${this.conn.token}&v=${v}`;
   memory = () => this.req<{ files: { path: string; content: string }[]; log: { at: string; path: string; by: string }[] }>("/memory");
   saveMemory = (path: string, content: string) => this.req("/memory", { method: "PUT", body: JSON.stringify({ path, content }) });
