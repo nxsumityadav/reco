@@ -21,6 +21,7 @@ import { importThread } from "./checkpoint";
 import type { CloudDb, DueRow, RemoteCase, WorkerDb } from "./db";
 import { DEFAULT_RULES, pickDue, type PickRules } from "./pick";
 import { casePayload } from "./sync";
+import { cloudTelegram, type CloudTelegram } from "./telegram";
 
 export interface Claim {
   userId: string;
@@ -67,10 +68,13 @@ export interface RunDeps {
   /** Tests swap these. */
   browser?: RunnerOptions["browser"];
   composioTools?: () => Promise<GuardedTool[]>;
+  composioClient?: RunnerOptions["composioClient"];
   /** Release Steel sessions and the like once the run is over. */
   cleanup?: () => Promise<void>;
   /** How long one check may run (a host's own time limit, minus a margin). Default 12 minutes. */
   timeoutMs?: number;
+  /** Telegram's API base (tests). */
+  telegramApi?: string;
   log?: (msg: string, data?: Record<string, unknown>) => void;
 }
 
@@ -80,19 +84,23 @@ export async function runClaimedCase(claim: Claim, deps: RunDeps): Promise<{ out
   const dir = mkdtempSync(join(tmpdir(), "reco-cloud-"));
   let pulled: RemoteCase | null = null;
   let ran: { store: Store; runner: Runner; memory: { path: string; content: string }[] } | null = null;
+  // Telegram: what this run produces goes to the person's chat (the Mac isn't there to send it).
+  let tg: CloudTelegram | null = null;
   try {
     pulled = await db.pull(claim.caseId);
     if (!pulled) throw new Error("The case is no longer in the cloud.");
     const account = await db.account();
     if (!account) throw new Error("No Reco Cloud account settings.");
     const memory = await db.memory();
-    ran = { ...(await hydrate(dir, claim, pulled, account, memory, deps)), memory };
+    ran = { ...(await hydrate(dir, claim.userId, [pulled], account, memory, deps, (e) => tg?.onEmit(e))), memory };
+    tg = await cloudTelegram(db, ran.store, deps.telegramApi);
     const { store, runner } = ran;
 
     // Say where this check ran, so the person knows why it happened with the Mac off.
     store.push(claim.caseId, { type: "notice", tone: "info", text: "Reco checked this case from Reco Cloud while your Mac was off." });
     const after = await runner.chase(claim.caseId, deps.timeoutMs);
 
+    await tg?.flush();
     await pushBack(db, store, runner, claim, pulled);
     await syncMemoryBack(db, store, memory);
     const outcome: Outcome = !after ? "failed" : after.waitForMac ? "waiting_for_mac" : after.status === "needs_you" ? "needs_you" : "done";
@@ -109,6 +117,8 @@ export async function runClaimedCase(claim: Claim, deps: RunDeps): Promise<{ out
       try {
         ran.store.patchCase(claim.caseId, { status: "waiting", nextCheckAt: new Date(Date.now() + 3600_000).toISOString() });
         ran.store.push(claim.caseId, { type: "notice", tone: "error", text: retryText(error) });
+        tg?.notifyAll();
+        await tg?.flush();
         await pushBack(db, ran.store, ran.runner, claim, pulled);
         await syncMemoryBack(db, ran.store, ran.memory).catch(() => {});
         saved = true;
@@ -128,14 +138,15 @@ export async function runClaimedCase(claim: Claim, deps: RunDeps): Promise<{ out
 const retryText = (error: string) =>
   `Reco couldn't finish checking this from Reco Cloud (${error.slice(0, 160)}). It'll try again in an hour, or as soon as your Mac is on.`;
 
-/** A throwaway data folder laid out exactly like the Mac's, from the cloud copy. */
-async function hydrate(
+/** A throwaway data folder laid out exactly like the Mac's, from the cloud copy of these cases. */
+export async function hydrate(
   dir: string,
-  claim: Claim,
-  r: RemoteCase,
+  userId: string,
+  cases: RemoteCase[],
   account: NonNullable<Awaited<ReturnType<CloudDb["account"]>>>,
   memory: { path: string; content: string }[],
-  deps: RunDeps,
+  deps: Pick<RunDeps, "keys" | "browser" | "composioTools" | "composioClient">,
+  emit: (e: { type: "case" | "state" | "stream"; caseId?: string }) => void = () => {},
 ) {
   const store = new Store(dir);
   // Settings as on the Mac, but always Reco Cloud's model and keys here.
@@ -147,26 +158,29 @@ async function hydrate(
     mkdirSync(dirname(store.p("memory", m.path)), { recursive: true });
     writeFileSync(store.p("memory", m.path), m.content);
   }
-  store.putCaseRaw(r.data);
-  store.setThread(r.id, r.rows);
-  store.putFileRows(r.files.map((f) => fileRow(store, f)));
-  store.appendAudit(r.id, r.audit.map((a) => JSON.stringify(a.line)));
+  for (const r of cases) {
+    store.putCaseRaw(r.data);
+    store.setThread(r.id, r.rows);
+    store.putFileRows(r.files.map((f) => fileRow(store, f)));
+    store.appendAudit(r.id, r.audit.map((a) => JSON.stringify(a.line)));
+  }
 
   const secrets: Secrets = {
     models: [],
     services: { ...(deps.keys.composio ? { composio: deps.keys.composio } : {}), ...(deps.keys.tinyfish ? { tinyfish: deps.keys.tinyfish } : {}) },
     vault: {},
   };
-  const runner = new Runner(store, secrets, () => {}, {
-    userId: claim.userId,
+  const runner = new Runner(store, secrets, emit, {
+    userId,
     browser: deps.browser ?? null,
     vault: remoteVault(account.vaultFields),
     // Reco's Composio and TinyFish keys are right here: use them directly, as this person.
     onServer: true,
     composioTools: deps.composioTools,
+    composioClient: deps.composioClient,
   });
-  importThread(runner.checkpoints, r.id, r.checkpoint);
-  runner.setCloud({ url: deps.keys.cloudUrl, token: deps.keys.runnerSecret, headers: { "x-reco-user": claim.userId } });
+  for (const r of cases) importThread(runner.checkpoints, r.id, r.checkpoint);
+  runner.setCloud({ url: deps.keys.cloudUrl, token: deps.keys.runnerSecret, headers: { "x-reco-user": userId } });
   return { store, runner };
 }
 
@@ -190,7 +204,7 @@ function fileRow(store: Store, f: RemoteCase["files"][number]): FileRow {
 }
 
 /** Everything the run changed, written back under the lease, which is then released. */
-async function pushBack(db: CloudDb, store: Store, runner: Runner, claim: Claim, pulled: RemoteCase) {
+export async function pushBack(db: CloudDb, store: Store, runner: Runner, claim: Claim, pulled: RemoteCase) {
   const { fingerprint } = await import("./merge");
   const base = {
     rows: Object.fromEntries(pulled.rows.map((r) => [r.id, fingerprint(r)])),
@@ -207,7 +221,7 @@ async function pushBack(db: CloudDb, store: Store, runner: Runner, claim: Claim,
 }
 
 /** Memory the cloud run learned. Only changed files; the Mac merges them on its next sync. */
-async function syncMemoryBack(db: CloudDb, store: Store, before: { path: string; content: string }[]) {
+export async function syncMemoryBack(db: CloudDb, store: Store, before: { path: string; content: string }[]) {
   const was = new Map(before.map((m) => [m.path, m.content]));
   for (const m of store.memory()) if (was.get(m.path) !== m.content) await db.putMemory(m.path, m.content, "agent");
 }

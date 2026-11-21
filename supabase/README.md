@@ -48,6 +48,11 @@ runs the same agent, and writes the results back. See `apps/cloud/README.md`.
    `20261124000003_cloud_schedule.sql` (pg_cron wakes the worker every 5 minutes, only when a
    case is due).
 
+5. Telegram and mail while the Mac is off: run `20261125000000_cloud_telegram.sql`; create the
+   `reco-telegram` function (paste `functions/reco-telegram/index.ts`, Verify JWT **off**); add the
+   secret `RECO_CLOUD_WORKER_URL` = `https://reco-cloud.vercel.app`. The app registers the person's
+   bot with it on next sign-in (the token goes to Vault).
+
 The worker reaches Gmail with Reco's Composio key directly, with the person's Supabase user id as
 the Composio user id: the same identity reco-connect pins on the Mac, so the Gmail connected in the
 app is the one read while the Mac is off.

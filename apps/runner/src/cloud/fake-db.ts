@@ -25,6 +25,10 @@ export class FakeCloud {
   memory = new Map<string, Map<string, string>>();
   audit: (AuditEntry & { user: string; caseId: string; at: number })[] = [];
   runs: { id: string; user: string; caseId: string; day: string; outcome?: string; error?: string }[] = [];
+  telegram = new Map<string, { token: string; state: import("../telegram").TelegramState }>();
+  updates: { id: number; user: string; data: Record<string, unknown>; hasFile: boolean; claimedBy: string | null }[] = [];
+  mailSeenIds = new Map<string, Set<string>>();
+  sessions = new Map<string, { run: string; until: number }>();
   /** Every push, as sent, for assertions (e.g. nothing secret went up). */
   pushes: { user: string; by: "mac" | "cloud"; input: PushInput }[] = [];
   now = () => Date.now();
@@ -103,7 +107,38 @@ export class FakeCloud {
       async removeMemory(path) {
         self.memory.get(user)?.delete(path);
       },
+      async telegramState() {
+        const t = self.telegram.get(user);
+        return t ? structuredClone(t.state) : null;
+      },
+      async setTelegramState(s) {
+        const t = self.telegram.get(user);
+        if (t) t.state = structuredClone(s);
+      },
+      async takeTelegram(byWho, limit = 20) {
+        if (byWho === "mac" && (self.sessions.get(user)?.until ?? 0) > self.now()) return [];
+        const out = self.updates.filter((u) => u.user === user && !u.claimedBy && (byWho === "mac" || !u.hasFile)).slice(0, limit);
+        for (const u of out) u.claimedBy = byWho;
+        return out.map((u) => ({ id: u.id, data: structuredClone(u.data) }));
+      },
+      async telegramToken() {
+        return self.telegram.get(user)?.token ?? null;
+      },
+      async mailSeen() {
+        return [...(self.mailSeenIds.get(user) ?? [])];
+      },
+      async addMailSeen(ids) {
+        const set = self.mailSeenIds.get(user) ?? new Set<string>();
+        ids.forEach((i) => set.add(i));
+        self.mailSeenIds.set(user, set);
+      },
     };
+  }
+
+  /** A Telegram update arriving through the webhook. */
+  queueTelegram(user: string, data: Record<string, unknown>) {
+    const msg = data.message as { document?: unknown; photo?: unknown[] } | undefined;
+    this.updates.push({ id: this.updates.length + 1, user, data, hasFile: !!(msg?.document || msg?.photo?.length), claimedBy: null });
   }
 
   worker(): WorkerDb {
@@ -148,6 +183,42 @@ export class FakeCloud {
             }
       },
       forUser: (user) => this.db(user, "cloud"),
+      sessionTargets: async () => {
+        const out: { userId: string; telegram: boolean }[] = [];
+        for (const [user, a] of this.accounts) {
+          if (a.settings.modelsMode !== "cloud" || a.settings.paused) continue;
+          if (a.macSeenAt && Date.parse(a.macSeenAt) > this.now() - 10 * 60_000) continue;
+          if ((this.sessions.get(user)?.until ?? 0) > this.now()) continue;
+          const telegram = this.updates.some((u) => u.user === user && !u.claimedBy && !u.hasFile);
+          const watch = [...(this.cases.get(user)?.values() ?? [])].some((r) => r.data.status !== "resolved" && !r.data.paused && (r.data.allowedDomains.length || r.data.allowedRecipients.length));
+          if (telegram || watch) out.push({ userId: user, telegram });
+        }
+        return out;
+      },
+      sessionStart: async (user, run, minutes, stale) => {
+        const a = this.accounts.get(user);
+        if (!a || (this.sessions.get(user)?.until ?? 0) > this.now()) return null;
+        if (a.macSeenAt && Date.parse(a.macSeenAt) > this.now() - stale * 60_000) return null;
+        this.sessions.set(user, { run, until: this.now() + minutes * 60_000 });
+        const ids: string[] = [];
+        for (const [id, r] of this.cases.get(user) ?? []) {
+          if (r.data.status === "resolved" || (r.leaseUntil && r.leaseUntil > this.now())) continue;
+          r.leaseUntil = this.now() + minutes * 60_000;
+          r.leaseRun = run;
+          ids.push(id);
+        }
+        return ids;
+      },
+      sessionEnd: async (user, run, telegram) => {
+        for (const r of this.cases.get(user)?.values() ?? [])
+          if (r.leaseRun === run) {
+            r.leaseUntil = null;
+            r.leaseRun = null;
+          }
+        if (this.sessions.get(user)?.run === run) this.sessions.delete(user);
+        const t = this.telegram.get(user);
+        if (t && telegram) t.state = structuredClone(telegram);
+      },
     };
   }
 

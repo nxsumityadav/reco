@@ -5,11 +5,14 @@
  *   POST /tick   every 5 minutes, only when a case may be due: claim due cases, then start one
  *                /case call per claim, so each check gets its own function and time limit
  *   POST /case   one claimed case: answers 202 at once and keeps running in the background
+ *   POST /session  {userId}: the person's Mac is off and Telegram or brand mail needs Reco (from
+ *                the tick, or straight from the reco-telegram webhook)
  *
  * Both need `Authorization: Bearer <RECO_CLOUD_RUNNER_SECRET>`.
  */
 import { timingSafeEqual } from "node:crypto";
 import type { WorkerDb } from "./db";
+import { runSession } from "./session";
 import { chaseTick, runClaimedCase, type Claim, type RunDeps } from "./worker";
 
 export interface HttpDeps {
@@ -19,6 +22,8 @@ export interface HttpDeps {
   run: () => Omit<RunDeps, "db">;
   /** Start one case's run (a POST to /case on this host). Resolves once the run has started. */
   dispatch: (claim: Claim) => Promise<void>;
+  /** Start one person's session (a POST to /session on this host). */
+  dispatchSession?: (userId: string) => Promise<void>;
   /** Keep work going after the response is sent (Vercel's waitUntil). */
   defer: (work: Promise<unknown>) => void;
 }
@@ -48,7 +53,24 @@ export async function handleTick(req: Request, d: HttpDeps): Promise<Response> {
       await worker.finish(c.run, "failed", `Couldn't start the run: ${e instanceof Error ? e.message : String(e)}`).catch(() => {});
     }
   }
-  return json({ candidates, claimed: claimed.length, started });
+  // Telegram waiting or brand mail to watch for people whose Mac is off: one session each.
+  let sessions = 0;
+  if (d.dispatchSession) {
+    for (const t of await worker.sessionTargets().catch(() => [])) {
+      await d.dispatchSession(t.userId).then(() => sessions++).catch(() => {});
+    }
+  }
+  return json({ candidates, claimed: claimed.length, started, sessions });
+}
+
+export async function handleSession(req: Request, d: HttpDeps): Promise<Response> {
+  if (req.method !== "POST") return json({ error: "Not found" }, 404);
+  if (!authorized(req, d.secret)) return json({ error: "Unauthorized" }, 401);
+  const b = (await req.json().catch(() => null)) as { userId?: unknown } | null;
+  const userId = typeof b?.userId === "string" && /^[0-9a-f-]{36}$/i.test(b.userId) ? b.userId : null;
+  if (!userId) return json({ error: "Bad request" }, 400);
+  d.defer(runSession(userId, { ...d.run(), db: d.worker() }));
+  return json({ started: true }, 202);
 }
 
 export async function handleCase(req: Request, d: HttpDeps): Promise<Response> {

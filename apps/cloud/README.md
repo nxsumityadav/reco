@@ -10,6 +10,18 @@ Mac off  Supabase pg_cron (every 5 min) → anything due whose Mac is quiet > 10
 Mac on   runner pulls first, shows approvals, carries on
 ```
 
+Telegram and brand mail while the Mac is off:
+
+```
+Telegram  bot's webhook = reco-telegram (Supabase) → queued in cloud_telegram_updates
+          Mac on:  the Mac reads the queue every 3 s, same TelegramBridge as before
+          Mac off: reco-telegram wakes POST /api/session → the bridge runs in the cloud
+                   (files wait for the Mac; the person is told so)
+Mail      pg_cron tick → /api/session for people whose Mac is off with open cases →
+          Runner.watchMail (no AI) → a brand's new email wakes its case
+Sending   each side sends only the rows it made; rows pulled from the other side are marked sent
+```
+
 The logic is in `apps/runner/src/cloud/` (tested with `pnpm --filter @reco/runner test`); this folder
 only wires it to a host. Two hosts are ready:
 

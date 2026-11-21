@@ -10,7 +10,7 @@ const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const out = join(root, ".vercel/output");
 rmSync(out, { recursive: true, force: true });
 
-const functions = { tick: "tick", case: "runCase" };
+const functions = { tick: "tick", case: "runCase", session: "session" };
 for (const [name, exportName] of Object.entries(functions)) {
   const dir = join(out, "functions/api", `${name}.func`);
   mkdirSync(dir, { recursive: true });
@@ -32,4 +32,4 @@ for (const [name, exportName] of Object.entries(functions)) {
   );
 }
 writeFileSync(join(out, "config.json"), JSON.stringify({ version: 3 }, null, 2));
-console.log("Built .vercel/output: /api/tick, /api/case");
+console.log("Built .vercel/output: /api/tick, /api/case, /api/session");

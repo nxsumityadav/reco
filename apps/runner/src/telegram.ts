@@ -4,10 +4,30 @@
  * questions (with buttons), approvals (Approve / Decline), plans and updates, and anything they
  * write back reaches the case. Only the paired chat is listened to; everyone else is ignored.
  *
- * Long polling from the Mac, so nothing has to reach in from the internet. Buttons carry the case
- * and row they act on, so they keep working after a restart.
+ * Two ways to receive. Signed out: long polling from the Mac, so nothing has to reach in from the
+ * internet. Signed in to Reco Cloud: the bot's webhook is the reco-telegram function, which queues
+ * updates; the Mac (while on) or a cloud session (while it's off) hands them to `handleUpdate`.
+ * Buttons carry the case and row they act on, so they keep working after a restart or on the
+ * other side.
  */
-import type { Store, ThreadRow } from "./store";
+import type { Settings, Store, ThreadRow } from "./store";
+
+export type TelegramState = NonNullable<Settings["telegram"]>;
+
+/** Where the chat link lives: the Mac's settings, or the person's cloud_telegram row. */
+export interface TelegramStateStore {
+  get(): TelegramState;
+  set(next: TelegramState): void;
+}
+
+export interface TelegramOptions {
+  /** Default: the Store's settings. */
+  state?: TelegramStateStore;
+  /** "poll" (getUpdates) or "push" (updates handed in with handleUpdate). Default "poll". */
+  receive?: "poll" | "push";
+  /** Pausing all agents is a setting on the Mac; a cloud session can't change it. Default true. */
+  canPause?: boolean;
+}
 
 export interface TelegramRunner {
   createCase(text: string, fileIds?: string[]): { id: string };
@@ -20,7 +40,7 @@ export interface TelegramRunner {
   connections(): Promise<{ toolkit: string; status: string }[]>;
 }
 
-interface Update {
+export interface Update {
   update_id: number;
   message?: {
     message_id: number;
@@ -101,10 +121,30 @@ export class TelegramBridge {
     private store: Store,
     private runner: () => TelegramRunner,
     private apiBase = process.env.RECO_TELEGRAM_API ?? "https://api.telegram.org",
+    private opts: TelegramOptions = {},
   ) {}
 
-  private get cfg() {
-    return this.store.settings().telegram ?? {};
+  private get cfg(): TelegramState {
+    return this.opts.state ? this.opts.state.get() : (this.store.settings().telegram ?? {});
+  }
+  private setCfg(next: TelegramState) {
+    if (this.opts.state) this.opts.state.set(next);
+    else this.store.saveSettings({ telegram: next });
+  }
+
+  /** Rows the other side produced (and already sent): never send them from here. */
+  markSeen(rowIds: Iterable<string>) {
+    for (const id of rowIds) this.seen.add(id);
+  }
+
+  /** Count everything already in the cases as sent: only rows made from now on go out. */
+  prime() {
+    for (const c of this.store.cases()) for (const r of this.store.thread(c.id)) this.seen.add(r.id);
+  }
+
+  /** One update from the queue (push mode). Never throws. */
+  async handleUpdate(u: Update) {
+    await this.handle(u).catch((e) => console.error("[telegram]", (e as Error).message));
   }
 
   private async call<T = unknown>(method: string, body: Record<string, unknown> = {}, signal?: AbortSignal): Promise<T> {
@@ -124,7 +164,7 @@ export class TelegramBridge {
     const existing = this.cfg.code;
     if (existing) return existing;
     const code = String(Math.floor(100000 + Math.random() * 900000));
-    this.store.saveSettings({ telegram: { ...this.cfg, code } });
+    this.setCfg({ ...this.cfg, code });
     return code;
   }
 
@@ -140,7 +180,7 @@ export class TelegramBridge {
 
   /** Unlinks the chat; a new code is made for the next one. */
   unpair() {
-    this.store.saveSettings({ telegram: { code: undefined, chatId: undefined, chatName: undefined } });
+    this.setCfg({ code: undefined, chatId: undefined, chatName: undefined });
   }
 
   async start() {
@@ -154,8 +194,8 @@ export class TelegramBridge {
     // The "/" menu in Telegram.
     await this.call("setMyCommands", { commands: COMMANDS }).catch(() => {});
     // Everything already in the cases counts as seen: only new things are sent.
-    for (const c of this.store.cases()) for (const r of this.store.thread(c.id)) this.seen.add(r.id);
-    void this.loop();
+    this.prime();
+    if ((this.opts.receive ?? "poll") === "poll") void this.loop();
   }
 
   stop() {
@@ -200,7 +240,7 @@ export class TelegramBridge {
     if (!paired) {
       const code = this.cfg.code;
       if (code && m.chat.type === "private" && text.replace(/^\/start\s*/, "").replace(/\s/g, "") === code) {
-        this.store.saveSettings({ telegram: { chatId: m.chat.id, chatName: m.chat.username ? `@${m.chat.username}` : (m.chat.first_name ?? "you") } });
+        this.setCfg({ chatId: m.chat.id, chatName: m.chat.username ? `@${m.chat.username}` : (m.chat.first_name ?? "you") });
         await this.send(m.chat.id, "Connected. Reco will send its questions, approvals and updates here.\n\nTap a button below, or type / for the menu.", { buttons: HOME });
       }
       return;
@@ -223,6 +263,7 @@ export class TelegramBridge {
       return this.send(paired, "What went wrong? Send it in one message: the brand, the order and what you want.\n\nFor example: Flipkart hasn't refunded my ₹2,499 return from 3 May.", { buttons: [[{ text: "Cancel", callback_data: "x" }]] });
     }
     if (cmd === "/pause" || cmd === "/resume") {
+      if (this.opts.canPause === false) return this.send(paired, "Your Mac is off right now. Pause or resume agents in the Reco app when it's back on.");
       this.store.saveSettings({ paused: cmd === "/pause" });
       return this.send(paired, cmd === "/pause" ? "All agents paused. /resume to start them again." : "Agents resumed.");
     }
@@ -301,7 +342,7 @@ export class TelegramBridge {
   }
 
   private setActive(caseId: string) {
-    this.store.saveSettings({ telegram: { ...this.cfg, activeCase: caseId } });
+    this.setCfg({ ...this.cfg, activeCase: caseId });
     this.lastCase = caseId;
   }
 

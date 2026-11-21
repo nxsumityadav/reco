@@ -53,7 +53,7 @@ test("tick claims the due case and starts one run for it; the run finishes and l
   const cloud = await seeded();
   const d = deps(cloud);
   const res = await handleTick(post("/api/tick", {}, SECRET), d);
-  assert.deepEqual(await res.json(), { candidates: 1, claimed: 1, started: 1 });
+  assert.deepEqual(await res.json(), { candidates: 1, claimed: 1, started: 1, sessions: 0 });
   assert.equal(d.started[0].caseId, "c1");
   assert.ok(cloud.get(USER, "c1")!.leaseRun);
 
@@ -68,7 +68,7 @@ test("a run that couldn't be started lets go of its lease for the next tick", as
   const cloud = await seeded();
   const d = deps(cloud, { dispatch: async () => Promise.reject(new Error("host down")) });
   const res = await handleTick(post("/api/tick", {}, SECRET), d);
-  assert.deepEqual(await res.json(), { candidates: 1, claimed: 1, started: 0 });
+  assert.deepEqual(await res.json(), { candidates: 1, claimed: 1, started: 0, sessions: 0 });
   assert.equal(cloud.get(USER, "c1")!.leaseRun, null);
   assert.equal(cloud.runs[0].outcome, "failed");
 });
@@ -76,4 +76,14 @@ test("a run that couldn't be started lets go of its lease for the next tick", as
 test("case rejects a malformed claim", async () => {
   const cloud = await seeded();
   assert.equal((await handleCase(post("/api/case", { caseId: "c1" }, SECRET), deps(cloud))).status, 400);
+});
+
+test("tick also starts a session for a person whose Mac is off and whose cases watch brand mail", async () => {
+  const cloud = await seeded();
+  const data = { ...cloud.get(USER, "c1")!.data, allowedDomains: ["myntra.com"], nextCheckAt: new Date(Date.now() + 86_400_000).toISOString() };
+  cloud.get(USER, "c1")!.data = data;
+  const sessions: string[] = [];
+  const res = await handleTick(post("/api/tick", {}, SECRET), deps(cloud, { dispatchSession: async (u) => void sessions.push(u) }));
+  assert.deepEqual(await res.json(), { candidates: 0, claimed: 0, started: 0, sessions: 1 });
+  assert.deepEqual(sessions, [USER]);
 });

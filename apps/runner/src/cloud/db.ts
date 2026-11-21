@@ -5,6 +5,7 @@
  */
 import type { BrandRecord } from "@reco/agent";
 import type { CaseRow, Settings, ThreadRow } from "../store";
+import type { TelegramState } from "../telegram";
 import type { SavedThread } from "./checkpoint";
 
 export interface RemoteFile {
@@ -84,6 +85,15 @@ export interface CloudDb {
   memory(): Promise<MemoryRow[]>;
   putMemory(path: string, content: string, by: "agent" | "user"): Promise<void>;
   removeMemory(path: string): Promise<void>;
+  /** Telegram, once the bot's webhook is Reco's: the chat link, and queued updates to handle. */
+  telegramState(): Promise<(TelegramState & { bot?: string }) | null>;
+  setTelegramState(s: TelegramState): Promise<void>;
+  takeTelegram(by: "mac" | "cloud", limit?: number): Promise<{ id: number; data: unknown }[]>;
+  /** The bot token. Service role only (the worker). */
+  telegramToken(): Promise<string | null>;
+  /** Gmail messages the mail watcher already handled (last few days), shared by both sides. */
+  mailSeen(): Promise<string[]>;
+  addMailSeen(ids: string[]): Promise<void>;
 }
 
 export interface DueRow {
@@ -104,6 +114,11 @@ export interface WorkerDb {
   claim(c: { userId: string; id: string; run: string; leaseMinutes: number; macStaleMinutes: number; dailyRuns: number }): Promise<number | null>;
   finish(run: string, outcome: string, error?: string): Promise<void>;
   forUser(userId: string): CloudDb;
+  /** People who need a session now: Mac off, with Telegram waiting or brand mail to watch. */
+  sessionTargets(): Promise<{ userId: string; telegram: boolean }[]>;
+  /** Locks the person and leases their open cases; the leased ids, or null if a session is on or the Mac is back. */
+  sessionStart(userId: string, run: string, minutes: number, macStaleMinutes: number): Promise<string[] | null>;
+  sessionEnd(userId: string, run: string, telegram?: TelegramState | null): Promise<void>;
 }
 
 export interface RestConfig {
@@ -211,6 +226,33 @@ export function restDb(cfg: RestConfig): CloudDb {
     async removeMemory(path) {
       await req("DELETE", `/memories?${u}&path=eq.${enc(path)}`);
     },
+    async telegramState() {
+      const rows = await req<{ bot_username: string | null; chat_id: number | null; chat_name: string | null; code: string | null; active_case: string | null }[]>(
+        "GET",
+        `/cloud_telegram?select=bot_username,chat_id,chat_name,code,active_case&${u}`,
+      );
+      const t = rows[0];
+      return t ? { bot: t.bot_username ?? undefined, chatId: t.chat_id ?? undefined, chatName: t.chat_name ?? undefined, code: t.code ?? undefined, activeCase: t.active_case ?? undefined } : null;
+    },
+    async setTelegramState(t) {
+      await req("PATCH", `/cloud_telegram?${u}`, { chat_id: t.chatId ?? null, chat_name: t.chatName ?? null, code: t.code ?? null, active_case: t.activeCase ?? null, updated_at: new Date().toISOString() });
+    },
+    async takeTelegram(by, limit = 20) {
+      const rows = await req<{ id: number; data: unknown }[]>("POST", "/rpc/cloud_telegram_take", { p_user: pUser, p_by: by, p_limit: limit });
+      return (rows ?? []).map((r) => ({ id: Number(r.id), data: r.data }));
+    },
+    async telegramToken() {
+      return req<string | null>("POST", "/rpc/cloud_telegram_token", { p_user: cfg.userId });
+    },
+    async mailSeen() {
+      const since = new Date(Date.now() - 4 * 86_400_000).toISOString();
+      const rows = await req<{ message_id: string }[]>("GET", `/cloud_mail_seen?select=message_id&${u}&at=gte.${enc(since)}`);
+      return rows.map((r) => r.message_id);
+    },
+    async addMailSeen(ids) {
+      if (!ids.length) return;
+      await req("POST", "/cloud_mail_seen?on_conflict=user_id,message_id", ids.map((message_id) => ({ user_id: cfg.userId, message_id })), "resolution=ignore-duplicates");
+    },
   };
 }
 
@@ -247,6 +289,16 @@ export function restWorkerDb(cfg: Omit<RestConfig, "userId" | "service">): Worke
       await req("POST", "/rpc/cloud_finish_run", { p_run: run, p_outcome: outcome, p_error: error ?? null });
     },
     forUser: (userId) => restDb({ ...cfg, userId, service: true }),
+    async sessionTargets() {
+      const rows = await req<{ user_id: string; telegram: boolean }[]>("POST", "/rpc/cloud_session_targets", {});
+      return rows.map((r) => ({ userId: r.user_id, telegram: !!r.telegram }));
+    },
+    async sessionStart(userId, run, minutes, macStaleMinutes) {
+      return req<string[] | null>("POST", "/rpc/cloud_session_start", { p_user: userId, p_run: run, p_minutes: minutes, p_mac_stale_minutes: macStaleMinutes });
+    },
+    async sessionEnd(userId, run, telegram) {
+      await req("POST", "/rpc/cloud_session_end", { p_user: userId, p_run: run, p_state: telegram ?? null });
+    },
   };
 }
 

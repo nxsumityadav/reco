@@ -40,6 +40,8 @@ interface SyncMeta {
   /** Fingerprint of each memory file's (scrubbed) content as last synced. */
   memory: Record<string, string>;
   wiped?: boolean;
+  /** Gmail message ids already shared with the cloud. */
+  mailSent?: string[];
 }
 
 /** Cloud audit lines are tagged so they're never sent back as the Mac's own. */
@@ -119,6 +121,7 @@ export class CloudSync {
         await this.pull();
         await this.pushNow();
         await this.syncMemory();
+        await this.syncMailSeen();
         this.lastError = null;
         this.lastSync = new Date().toISOString();
       } catch (e) {
@@ -361,6 +364,21 @@ export class CloudSync {
       }
     }
     this.memoryDirty = false;
+    this.save();
+  }
+
+  // ── Mail the watcher already handled (shared with the cloud's watcher) ──────────────────────────
+  private async syncMailSeen() {
+    const { store, db } = this.o;
+    const remote = await db.mailSeen();
+    const local = store.mailSeen();
+    const have = new Set(local);
+    const fromCloud = remote.filter((id) => !have.has(id));
+    if (fromCloud.length) store.quietly(() => store.saveMailSeen([...local, ...fromCloud]));
+    const sent = new Set(this.meta.mailSent ?? []);
+    const up = local.filter((id) => !sent.has(id) && !remote.includes(id));
+    if (up.length) await db.addMailSeen(up);
+    this.meta.mailSent = [...sent, ...up, ...fromCloud].slice(-2000);
     this.save();
   }
 

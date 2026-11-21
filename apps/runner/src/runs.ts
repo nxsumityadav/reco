@@ -61,6 +61,8 @@ export interface RunnerOptions {
   onServer?: boolean;
   /** Load the app tools some other way (tests). */
   composioTools?: () => Promise<GuardedTool[]>;
+  /** The Composio client for the mail watcher, some other way (tests). */
+  composioClient?: () => Promise<{ tools: { execute(slug: string, body: Record<string, unknown>): Promise<unknown> } } | null>;
 }
 
 type Emit = (e: { type: "case" | "state" | "stream"; caseId?: string; text?: string }) => void;
@@ -652,6 +654,7 @@ export class Runner {
   }
   /** A Composio client: Reco's (through the proxy) on Reco Cloud, else the person's own key. */
   private async composioClient() {
+    if (this.opts.composioClient) return (await this.opts.composioClient()) as unknown as InstanceType<typeof import("@composio/core").Composio> | null;
     const { Composio } = await import("@composio/core");
     if (this.viaCloud)
       return new Composio({
@@ -899,14 +902,14 @@ export class Runner {
         this.store.push(c.id, { type: "notice", tone: "info", text: `New email from ${m.sender.replace(/<[^>]+>/, "").trim() || addr}: “${m.subject ?? "(no subject)"}”` });
         this.store.patchCase(c.id, { nextCheckAt: undefined });
         this.emit({ type: "case", caseId: c.id });
-        void this.run(c.id, {
+        this.background(this.run(c.id, {
           message:
             `A new email just arrived from ${addr}: "${m.subject ?? ""}" (thread ${m.threadId}). Handle it now, without waiting to be asked. ` +
             `Read the whole message with GMAIL_FETCH_MESSAGE_BY_THREAD_ID. If the brand asks for details or documents (order or invoice number, photos, serial number, address, bank details for a refund), ` +
             `take what you already have from the case files, earlier emails and memory; ask the user with ask_user (accept_files for documents) only for what's missing, all in one go; ` +
             `then reply in the same thread with GMAIL_REPLY_TO_THREAD, attaching the files. If they made an offer or settlement, bring it to the user with your recommendation. ` +
             `If they resolved it, tell the user and ask them to confirm. Then update the plan and the case's goal and next check.`,
-        });
+        }));
       }
       this.store.saveMailSeen([...seen]);
     } catch (e) {
@@ -962,6 +965,19 @@ export class Runner {
     this.background(done);
     await this.idle(caseId, timeoutMs);
     return this.store.case(caseId);
+  }
+
+  /** Waits until no case is running and nothing is queued or pending (cloud sessions). */
+  async idleAll(timeoutMs: number) {
+    const until = Date.now() + timeoutMs;
+    let quiet = 0;
+    while (Date.now() < until && quiet < 2) {
+      if (this.pending.size) await Promise.race([Promise.all(this.pending), new Promise((r) => setTimeout(r, 1000))]);
+      else await new Promise((r) => setTimeout(r, 50));
+      const queued = [...this.queue.values()].some((q) => q.length);
+      quiet = !this.running.size && !this.pending.size && !queued && !this.mailBusy ? quiet + 1 : 0;
+    }
+    return quiet >= 2;
   }
 
   // Work that outlives a run's own promise (learning, follow-up runs), so chase() can wait for it.

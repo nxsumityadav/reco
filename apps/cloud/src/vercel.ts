@@ -3,6 +3,8 @@
  *
  *   POST /api/tick   claim due cases whose Mac is off, start one /api/case per claim
  *   POST /api/case   run one case (answers at once, keeps going with waitUntil, up to 5 minutes)
+ *   POST /api/session  a person's Telegram and brand mail while their Mac is off (from the tick
+ *                    or the reco-telegram webhook)
  *
  * The logic is apps/runner/src/cloud (tested there). Vercel's functions have no browser program,
  * so cloud runs here use Gmail, search and the rest; website steps wait for the Mac.
@@ -12,7 +14,7 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { waitUntil } from "@vercel/functions";
 import { restWorkerDb } from "@reco/runner/src/cloud/db";
-import { handleCase, handleTick, type HttpDeps } from "@reco/runner/src/cloud/http";
+import { handleCase, handleSession, handleTick, type HttpDeps } from "@reco/runner/src/cloud/http";
 
 const env = (k: string) => process.env[k] ?? "";
 
@@ -45,6 +47,15 @@ function deps(origin: string): HttpDeps {
       });
       if (res.status !== 202) throw new Error(`/api/case answered ${res.status}`);
     },
+    dispatchSession: async (userId) => {
+      const res = await fetch(`${env("RECO_CLOUD_BASE_URL") || origin}/api/session`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${secret}`, "content-type": "application/json" },
+        body: JSON.stringify({ userId }),
+        signal: AbortSignal.timeout(20_000),
+      });
+      if (res.status !== 202) throw new Error(`/api/session answered ${res.status}`);
+    },
     defer: (work) => waitUntil(work),
   };
 }
@@ -74,3 +85,4 @@ function node(handle: (req: Request, d: HttpDeps) => Promise<Response>) {
 
 export const tick = node(handleTick);
 export const runCase = node(handleCase);
+export const session = node(handleSession);
