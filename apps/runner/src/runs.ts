@@ -27,7 +27,7 @@ import {
   type Services,
 } from "@reco/agent";
 import { z } from "zod";
-import { findAgentBrowser, localBrowser, refreshShot, typeIntoFocused } from "./browser";
+import { cdpBrowser, findAgentBrowser, localBrowser, refreshShot, typeIntoFocused } from "./browser";
 import { seedMemory } from "./onboarding";
 import { readUrl } from "./reader";
 import { canSee, readFile, VISION_ORDER, VISION_PROMPT, visionJpeg } from "./understand";
@@ -356,6 +356,26 @@ export class Runner {
           }
         : this.opts.browser === null
           ? null
+          : this.viaCloud && s.settings().browserMode === "steel" && findAgentBrowser()
+          ? {
+              // Reco Cloud's Steel browser, chosen in Connectors → Browser: reco-connect starts a
+              // session with Reco's key and hands back only that session's short-lived connect link.
+              start: async (id) => {
+                const row = s.push(id, { type: "browser", site: "Cloud browser", status: "live", steps: [] });
+                this.emit({ type: "case", caseId: id });
+                const steel = await this.steelSession();
+                return cdpBrowser({
+                  bin: findAgentBrowser()!,
+                  cdpUrl: steel.websocketUrl,
+                  session: `reco-steel-${id}`,
+                  onPage: (url) => {
+                    s.updateRow(id, row.id, { site: hostOf(url) } as Partial<ThreadRow>);
+                    this.emit({ type: "case", caseId: id });
+                  },
+                  onClose: () => this.releaseSteel(steel.id),
+                });
+              },
+            }
           : findAgentBrowser()
         ? {
             start: async (id) => {
@@ -641,6 +661,17 @@ export class Runner {
     if (next?.token !== this.cloud?.token && this.viaCloud) this.composio = null;
     this.cloud = next;
   }
+  /** A Steel session from reco-connect: its id and a short-lived connect link (never Reco's key). */
+  private async steelSession(): Promise<{ id: string; websocketUrl: string }> {
+    const res = await fetch(`${this.connectBase}/browser/session`, { method: "POST", headers: { authorization: `Bearer ${this.cloud?.token ?? ""}`, "content-type": "application/json" }, body: "{}" });
+    const j = (await res.json().catch(() => ({}))) as { id?: string; websocketUrl?: string; error?: { message?: string } };
+    if (!res.ok || !j.id || !j.websocketUrl) throw new Error(j.error?.message ?? `Couldn't start the cloud browser (${res.status})`);
+    return { id: j.id, websocketUrl: j.websocketUrl };
+  }
+  private async releaseSteel(id: string) {
+    await fetch(`${this.connectBase}/browser/release`, { method: "POST", headers: { authorization: `Bearer ${this.cloud?.token ?? ""}`, "content-type": "application/json" }, body: JSON.stringify({ id }) }).catch(() => {});
+  }
+
   /** Reco Cloud connectors (Composio, search, storage) through reco-connect, for a signed-in person. */
   private get viaCloud() {
     // On Reco's own server (the 24/7 worker) Reco's keys are right here: no proxy.
