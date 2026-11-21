@@ -15,6 +15,7 @@ create table public.cloud_telegram (
   chat_name text,
   code text,                                    -- pairing code while no chat is paired
   active_case text,                             -- the case picked in Telegram
+  level text,                                   -- what to send: 'all' | 'needs_me'
   updated_at timestamptz not null default now()
 );
 alter table public.cloud_telegram enable row level security;
@@ -22,10 +23,10 @@ create policy "read own telegram" on public.cloud_telegram for select using (use
 create policy "edit own telegram" on public.cloud_telegram for update using (user_id = auth.uid()) with check (user_id = auth.uid());
 -- The Mac may change the chat state, never the secret or the token.
 revoke insert, update, delete on public.cloud_telegram from authenticated, anon;
-grant update (chat_id, chat_name, code, active_case, updated_at) on public.cloud_telegram to authenticated;
+grant update (chat_id, chat_name, code, active_case, level, updated_at) on public.cloud_telegram to authenticated;
 -- …and may read everything but the hook secret and the token's Vault id.
 revoke select on public.cloud_telegram from authenticated, anon;
-grant select (user_id, bot_username, chat_id, chat_name, code, active_case, updated_at) on public.cloud_telegram to authenticated;
+grant select (user_id, bot_username, chat_id, chat_name, code, active_case, level, updated_at) on public.cloud_telegram to authenticated;
 
 -- Updates from Telegram, waiting to be handled by the Mac or a cloud session.
 create table public.cloud_telegram_updates (
@@ -73,8 +74,8 @@ begin
     v_id := vault.create_secret(p_token, 'reco_telegram_' || p_user::text, 'Telegram bot token for a Reco user');
   end if;
   v_secret := coalesce(cur.hook_secret, replace(gen_random_uuid()::text, '-', '') || replace(gen_random_uuid()::text, '-', ''));
-  insert into public.cloud_telegram (user_id, hook_secret, token_secret_id, bot_username, chat_id, chat_name, code, active_case)
-  values (p_user, v_secret, v_id, p_bot, (p_state ->> 'chatId')::bigint, p_state ->> 'chatName', p_state ->> 'code', p_state ->> 'activeCase')
+  insert into public.cloud_telegram (user_id, hook_secret, token_secret_id, bot_username, chat_id, chat_name, code, active_case, level)
+  values (p_user, v_secret, v_id, p_bot, (p_state ->> 'chatId')::bigint, p_state ->> 'chatName', p_state ->> 'code', p_state ->> 'activeCase', p_state ->> 'level')
   on conflict (user_id) do update set token_secret_id = v_id, bot_username = p_bot,
     chat_id = coalesce(public.cloud_telegram.chat_id, excluded.chat_id),
     chat_name = coalesce(public.cloud_telegram.chat_name, excluded.chat_name),
@@ -172,7 +173,7 @@ begin
   update public.cloud_accounts set session_until = null, session_run = null where user_id = p_user and session_run = p_run;
   if p_state is not null then
     update public.cloud_telegram set chat_id = (p_state ->> 'chatId')::bigint, chat_name = p_state ->> 'chatName',
-      code = p_state ->> 'code', active_case = p_state ->> 'activeCase', updated_at = now()
+      code = p_state ->> 'code', active_case = p_state ->> 'activeCase', level = p_state ->> 'level', updated_at = now()
     where user_id = p_user;
   end if;
 end;

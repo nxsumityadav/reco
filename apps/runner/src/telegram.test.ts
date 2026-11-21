@@ -81,7 +81,10 @@ test("only the pairing code links a chat", async () => {
   await settle();
   assert.equal(store.settings().telegram?.chatId, 42);
   assert.equal(bridge.status().chat, "@sumit");
-  assert.match(String(sent.at(-1)?.body.text), /Connected/);
+  const welcome = sent.filter((x) => x.method === "sendMessage").slice(-2);
+  assert.match(String(welcome[0].body.text), /Connected/);
+  const kb = (welcome[0].body.reply_markup as { keyboard?: { text: string }[][] }).keyboard!.flat().map((k) => k.text);
+  assert.deepEqual(kb.slice(0, 4), ["📂 Cases", "➕ New case", "✅ Waiting", "🔌 Apps"], "the keyboard under the chat");
 });
 
 test("questions arrive with buttons, and a tap answers them", async () => {
@@ -228,4 +231,25 @@ test("files from other chats are ignored", async () => {
   push({ message: { message_id: 23, chat: { id: 999, type: "private" }, document: { file_id: "F2", file_name: "x.pdf" } } });
   await settle();
   assert.equal(calls.slice(before).filter((c) => c.startsWith("upload")).length, 0);
+});
+
+test("keyboard taps work like commands; /status gives the overview", async () => {
+  push({ message: { message_id: 30, chat: ME, text: "📊 Status" } });
+  await settle();
+  assert.match(String(lastSent().body.text), /Samsung TV warranty claim[\s\S]*(Needs you|Waiting|Working)/);
+  push({ message: { message_id: 31, chat: ME, text: "✅ Waiting" } });
+  await settle();
+  assert.ok(sent.filter((x) => x.method === "sendMessage").slice(-3).some((x) => buttonsOf(x).some((b) => b.text === "Approve")));
+});
+
+test("'Only what needs me' skips Reco's running updates but keeps questions", async () => {
+  bridge.setLevel("needs_me");
+  const before = sent.length;
+  store.push("case00000001", { type: "agent", text: "I've emailed Samsung again." });
+  store.push("case00000001", { type: "question", question: "Do you still have the box?", why: "", options: ["Yes", "No"], status: "pending" });
+  await bridge.notify("case00000001");
+  const texts = sent.slice(before).filter((x) => x.method === "sendMessage").map((x) => String(x.body.text));
+  assert.ok(!texts.some((t) => t.includes("emailed Samsung again")));
+  assert.ok(texts.some((t) => t.includes("Do you still have the box?")));
+  bridge.setLevel("all");
 });

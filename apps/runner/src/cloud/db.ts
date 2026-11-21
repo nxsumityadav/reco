@@ -227,15 +227,17 @@ export function restDb(cfg: RestConfig): CloudDb {
       await req("DELETE", `/memories?${u}&path=eq.${enc(path)}`);
     },
     async telegramState() {
-      const rows = await req<{ bot_username: string | null; chat_id: number | null; chat_name: string | null; code: string | null; active_case: string | null }[]>(
+      const rows = await req<{ bot_username: string | null; chat_id: number | null; chat_name: string | null; code: string | null; active_case: string | null; level: string | null }[]>(
         "GET",
-        `/cloud_telegram?select=bot_username,chat_id,chat_name,code,active_case&${u}`,
+        `/cloud_telegram?select=bot_username,chat_id,chat_name,code,active_case,level&${u}`,
       );
       const t = rows[0];
-      return t ? { bot: t.bot_username ?? undefined, chatId: t.chat_id ?? undefined, chatName: t.chat_name ?? undefined, code: t.code ?? undefined, activeCase: t.active_case ?? undefined } : null;
+      return t
+        ? { bot: t.bot_username ?? undefined, chatId: t.chat_id ?? undefined, chatName: t.chat_name ?? undefined, code: t.code ?? undefined, activeCase: t.active_case ?? undefined, level: (t.level as TelegramState["level"]) ?? undefined }
+        : null;
     },
     async setTelegramState(t) {
-      await req("PATCH", `/cloud_telegram?${u}`, { chat_id: t.chatId ?? null, chat_name: t.chatName ?? null, code: t.code ?? null, active_case: t.activeCase ?? null, updated_at: new Date().toISOString() });
+      await req("PATCH", `/cloud_telegram?${u}`, { chat_id: t.chatId ?? null, chat_name: t.chatName ?? null, code: t.code ?? null, active_case: t.activeCase ?? null, level: t.level ?? null, updated_at: new Date().toISOString() });
     },
     async takeTelegram(by, limit = 20) {
       const rows = await req<{ id: number; data: unknown }[]>("POST", "/rpc/cloud_telegram_take", { p_user: pUser, p_by: by, p_limit: limit });

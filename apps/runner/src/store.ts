@@ -144,7 +144,7 @@ export interface Settings {
   /** Reco's own models (Sarvam, a daily ₹ allowance) or the user's own keys. */
   modelsMode?: "cloud" | "own";
   /** The Telegram chat Reco reports to (paired with a one-time code). */
-  telegram?: { chatId?: number; chatName?: string; code?: string; activeCase?: string };
+  telegram?: { chatId?: number; chatName?: string; code?: string; activeCase?: string; level?: "all" | "needs_me" };
 }
 
 const DEFAULT_SETTINGS: Settings = {

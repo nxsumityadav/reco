@@ -64,6 +64,15 @@ export function createServer(opts: { store: Store; runner: () => Runner; token: 
     const t = opts.telegram?.();
     return c.json(t ? { configured: true, ...t.status() } : { configured: false });
   });
+  app.post("/telegram/test", async (c) => {
+    await opts.telegram?.()?.sendTest();
+    return c.json({ ok: true });
+  });
+  app.post("/telegram/level", async (c) => {
+    const { level } = (await c.req.json()) as { level?: string };
+    opts.telegram?.()?.setLevel(level === "needs_me" ? "needs_me" : "all");
+    return c.json(opts.telegram?.()?.status() ?? { configured: false });
+  });
   app.post("/telegram/unpair", (c) => {
     opts.telegram?.()?.unpair();
     return c.json(opts.telegram?.()?.status() ?? { configured: false });
