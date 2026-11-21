@@ -28,11 +28,16 @@ export async function startSteel(apiKey: string, f: typeof fetch = fetch, connec
     signal: AbortSignal.timeout(30_000),
   });
   if (!res.ok) throw new Error(`Couldn't start a cloud browser (Steel ${res.status}): ${(await res.text()).slice(0, 200)}`);
-  const s = (await res.json()) as { id: string };
+  const s = (await res.json()) as { id: string; websocketUrl?: string };
   let released = false;
   return {
     id: s.id,
-    cdpUrl: `${connect}?apiKey=${encodeURIComponent(apiKey)}&sessionId=${encodeURIComponent(s.id)}`,
+    // Steel's own URL carries a token scoped to this session, so the API key stays out of URLs and
+    // logs. Older responses had no token: then the key goes in the URL, as Steel's docs describe.
+    cdpUrl:
+      s.websocketUrl && /[?&]token=/.test(s.websocketUrl) && connect === "wss://connect.steel.dev"
+        ? s.websocketUrl
+        : `${connect}?apiKey=${encodeURIComponent(apiKey)}&sessionId=${encodeURIComponent(s.id)}`,
     release: async () => {
       if (released) return;
       released = true;

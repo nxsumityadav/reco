@@ -159,3 +159,35 @@ export function localBrowser(caseId: string, shotsDir: string, onShot: (file: st
   };
 }
 
+/**
+ * A Steel browser driven from the Mac (Settings → Connectors → Browser: Steel), with the same
+ * agent-browser over CDP, so the agent sees the same snapshots and refs as with Chrome. The cloud
+ * worker drives Steel with playwright-core instead (cloud/steel.ts): no native binary there.
+ */
+export function cdpBrowser(o: { bin: string; cdpUrl: string; session: string; onPage?: (url: string) => void; onClose?: () => Promise<void> }): BrowserSession {
+  const args = ["--session", o.session, "--cdp", o.cdpUrl];
+  let q: Promise<unknown> = Promise.resolve();
+  const step = (cmd: string[]) => {
+    const p = q.then(async () => {
+      if (cmd.length) await run(o.bin, [...args, ...cmd], 60_000);
+      return (await run(o.bin, [...args, "snapshot", "-i"], 60_000)).slice(0, 12_000);
+    });
+    q = p.catch(() => {});
+    return p;
+  };
+  return {
+    async open(url) {
+      o.onPage?.(url);
+      return step(["open", url]);
+    },
+    snapshot: () => step([]),
+    fill: (ref, value) => step(["fill", ref, value]),
+    click: (ref) => step(["click", ref]),
+    upload: async () => "Uploading files isn't possible from the cloud: the user's files stay on their Mac. Leave this step for when the Mac is on.",
+    liveUrl: () => null,
+    async close() {
+      await run(o.bin, [...args, "close"], 15_000).catch(() => "");
+      await o.onClose?.();
+    },
+  };
+}
