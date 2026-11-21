@@ -21,6 +21,7 @@ const admin = createClient(env("SUPABASE_URL"), env("RECO_SUPABASE_SECRET_KEY") 
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
 const COMPOSIO = "https://backend.composio.dev";
 const MAX_BODY = 2_000_000;
+const BROWSER_MAX_MS = 30 * 60_000;
 
 const storage = env("RECO_STORAGE_KEY_ID")
   ? {
@@ -80,20 +81,21 @@ Deno.serve(async (req) => {
   }
 
   // Cloud browser (Steel): a session started with Reco's key; the app gets only the session's own
-  // short-lived connect link. Sessions end by themselves after 15 minutes, or 3 idle.
+  // short-lived connect link. Sessions end by themselves after 30 minutes, or 6 idle.
   if (path === "/browser/session" && req.method === "POST") {
     if (!(await hit(`browser:${uid}`, 3))) return json({ error: { message: "Too many cloud browsers at once. Try again in a minute." } }, 429);
     const r = await fetch("https://api.steel.dev/v1/sessions", {
       method: "POST",
       headers: { "steel-api-key": env("RECO_STEEL_API_KEY"), "content-type": "application/json" },
-      // inactivityTimeout: Steel ends a browser nobody has used for 3 minutes (the app ends it sooner).
-      body: JSON.stringify({ timeout: 15 * 60_000, inactivityTimeout: 3 * 60_000 }),
+      // The app releases a browser once Reco is done with it; these are Steel's own backstops:
+      // 30 minutes at most, or 6 minutes with nothing happening in it.
+      body: JSON.stringify({ timeout: BROWSER_MAX_MS, inactivityTimeout: 6 * 60_000 }),
     });
     const s = (await r.json().catch(() => ({}))) as { id?: string; websocketUrl?: string; debugUrl?: string };
     if (!r.ok || !s.id || !s.websocketUrl || /apiKey=/.test(s.websocketUrl)) return json({ error: { message: "Couldn't start a cloud browser" } }, 502);
     // debugUrl: Steel's live view (watch or take control); it carries its own viewer token.
     // recKey: proves later that this session's recording belongs to this person.
-    return json({ id: s.id, websocketUrl: s.websocketUrl, debugUrl: s.debugUrl ?? null, recKey: await recKey(s.id, uid) });
+    return json({ id: s.id, websocketUrl: s.websocketUrl, debugUrl: s.debugUrl ?? null, recKey: await recKey(s.id, uid), timeout: BROWSER_MAX_MS });
   }
   if (path === "/browser/recording" && req.method === "POST") {
     const { id, key } = (await req.json().catch(() => ({}))) as { id?: string; key?: string };

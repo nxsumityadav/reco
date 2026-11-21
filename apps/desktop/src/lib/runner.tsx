@@ -215,6 +215,8 @@ export class Api {
     this.req(`/cases/${id}/rows/${row}/decide`, { method: "POST", body: JSON.stringify({ approved, args }) });
   browserRefresh = (id: string) => this.req(`/cases/${id}/browser/refresh`, { method: "POST" });
   browserFill = (id: string, field: string) => this.req(`/cases/${id}/browser/fill`, { method: "POST", body: JSON.stringify({ field }) });
+  browserKeys = (id: string, e: { text?: string; key?: string }) => this.req(`/cases/${id}/browser/keys`, { method: "POST", body: JSON.stringify(e) });
+  stop = (id: string) => this.req<{ stopped: boolean }>(`/cases/${id}/stop`, { method: "POST" });
   browserPointer = (id: string, e: { x: number; y: number; dy?: number }) => this.req(`/cases/${id}/browser/pointer`, { method: "POST", body: JSON.stringify(e) });
   connected = (id: string, row: string, connected: boolean) =>
     this.req(`/cases/${id}/rows/${row}/connected`, { method: "POST", body: JSON.stringify({ connected }) });

@@ -17,6 +17,7 @@ import {
   McpServerIcon,
   PencilEdit02Icon,
   PlayIcon,
+  CursorPointer01Icon,
   Refresh01Icon,
   SecurityCheckIcon,
   SecurityLockIcon,
@@ -32,6 +33,7 @@ import { Markdown } from "@/components/markdown";
 import { SparkSpinner, shimmerText } from "@/components/spark-spinner";
 import { FileTypeIcon } from "@/components/file-type-icon";
 import { Icon, type IconData } from "@/components/icon";
+import { Segmented } from "@/components/segmented";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { errorText } from "@/lib/native";
@@ -465,7 +467,7 @@ function BrowserTools({ caseId, yourTurn = false }: { caseId: string; yourTurn?:
   );
 }
 
-/** What the browser panel shows: Steel's live player, earlier sessions to replay, or Chrome's picture. */
+/** What the browser panel shows: the cloud browser live, earlier sessions to replay, or Chrome's picture. */
 export interface BrowserMedia {
   live?: string;
   /** Finished cloud-browser sessions in this case, newest first. */
@@ -473,16 +475,18 @@ export interface BrowserMedia {
 }
 
 /**
- * A cloud browser, live. Steel's own player goes on top once it shows a frame (click into it to
- * take over). Steel's player only connects once per session, so whenever it can't (the panel was
- * reopened, or it times out), Reco's own picture of the page shows instead, refreshed every second
- * or so; clicks and scrolls on it reach the page too.
+ * A cloud browser, live. Reco's own picture of the page shows first, refreshed every second or so.
+ * Steel's player goes on top once it shows a frame; it only connects once per session, so whenever
+ * it can't (the panel was reopened, or it times out) the picture stays. Take control: Reco stops,
+ * and your clicks, scrolls and typing go to the page until you hand it back.
  */
 function LiveBrowser({ caseId, live, className, tall }: { caseId: string; live: string; className: string; tall?: boolean }) {
   const { api } = useRunner();
   const ref = useRef<HTMLIFrameElement>(null);
+  const box = useRef<HTMLDivElement>(null);
   const [player, setPlayer] = useState<"connecting" | "ready" | "failed">("connecting");
   const [frame, setFrame] = useState<string | null>(null);
+  const [control, setControl] = useState(false);
   const src = useMemo(() => {
     const u = new URL(live);
     u.searchParams.set("hideOverlay", "true");
@@ -505,149 +509,293 @@ function LiveBrowser({ caseId, live, className, tall }: { caseId: string; live: 
     };
   }, [src]);
 
-  // Reco's own picture, while the player isn't showing: load each frame fully before swapping.
+  // Reco's picture, while Steel's player isn't showing: each frame loads fully before it's swapped in.
   useEffect(() => {
     if (!api || player === "ready") return;
     let stop = false;
     let n = 0;
-    let url: string | null = null;
-    const tick = async () => {
-      while (!stop) {
-        if (document.visibilityState === "visible") {
-          try {
-            const r = await fetch(api.frameUrl(caseId, n++), { cache: "no-store" });
-            if (r.ok) {
-              const next = URL.createObjectURL(await r.blob());
-              if (stop) URL.revokeObjectURL(next);
-              else {
-                setFrame(next);
-                if (url) URL.revokeObjectURL(url);
-                url = next;
-              }
-            }
-          } catch {
-            /* the next tick tries again */
-          }
-        }
-        await new Promise((r) => setTimeout(r, 1200));
-      }
+    const tick = () => {
+      if (stop) return;
+      if (document.visibilityState !== "visible") return void setTimeout(tick, 1000);
+      const url = api.frameUrl(caseId, n++);
+      const img = new Image();
+      img.onload = () => {
+        if (!stop) setFrame(url);
+        setTimeout(tick, control ? 500 : 1000);
+      };
+      img.onerror = () => setTimeout(tick, 2000);
+      img.src = url;
     };
-    void tick();
+    tick();
     return () => {
       stop = true;
-      if (url) URL.revokeObjectURL(url);
     };
-  }, [api, caseId, player]);
+  }, [api, caseId, player, control]);
 
-  const point = (e: { x: number; y: number; dy?: number }) => api?.browserPointer(caseId, e).catch((err) => toast.error(errorText(err)));
+  const send = (fn: () => Promise<unknown> | undefined) => void fn()?.catch((err) => toast.error(errorText(err)));
   const at = (el: HTMLElement, cx: number, cy: number) => {
     const r = el.getBoundingClientRect();
     return { x: (cx - r.left) / r.width, y: (cy - r.top) / r.height };
   };
 
+  // Typing while in control: letters go in batches, special keys one by one.
+  const typed = useRef("");
+  const flush = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const sendText = () => {
+    const text = typed.current;
+    typed.current = "";
+    if (text) send(() => api?.browserKeys(caseId, { text }));
+  };
+  const onKey = (e: React.KeyboardEvent) => {
+    if (!control || e.nativeEvent.isComposing) return;
+    const special: Record<string, string> = { Enter: "Enter", Tab: e.shiftKey ? "Shift+Tab" : "Tab", Backspace: "Backspace", Delete: "Delete", Escape: "Escape", ArrowUp: "ArrowUp", ArrowDown: "ArrowDown", ArrowLeft: "ArrowLeft", ArrowRight: "ArrowRight", Home: "Home", End: "End", PageUp: "PageUp", PageDown: "PageDown" };
+    if ((e.metaKey || e.ctrlKey) && /^[acvxz]$/i.test(e.key)) {
+      e.preventDefault();
+      if (e.key.toLowerCase() === "v")
+        void navigator.clipboard.readText().then((t) => t && send(() => api?.browserKeys(caseId, { text: t.slice(0, 500) })));
+      else send(() => api?.browserKeys(caseId, { key: `Control+${e.key.toLowerCase()}` }));
+      return;
+    }
+    if (special[e.key]) {
+      e.preventDefault();
+      sendText();
+      send(() => api?.browserKeys(caseId, { key: special[e.key] }));
+    } else if (e.key.length === 1 && !e.metaKey && !e.ctrlKey) {
+      e.preventDefault();
+      typed.current += e.key;
+      if (flush.current) clearTimeout(flush.current);
+      flush.current = setTimeout(sendText, 250);
+    }
+  };
+
+  const takeControl = async () => {
+    await api?.stop(caseId).catch(() => {});
+    setControl(true);
+    setTimeout(() => box.current?.focus(), 0);
+  };
+  const handBack = async () => {
+    sendText();
+    setControl(false);
+    try {
+      await api?.message(caseId, "I've finished in the browser. Carry on from the page as it is now.", []);
+    } catch (e) {
+      toast.error(errorText(e));
+    }
+  };
+  const showPlayer = player === "ready" && !control;
+
   return (
-    <div className={cn("relative flex flex-col overflow-hidden", tall && "min-h-0 flex-1")}>
-      <div className={cn(className, "relative overflow-hidden")}>
-        {frame && player !== "ready" && (
+    <div className={cn("relative flex flex-col gap-2", tall && "min-h-0 flex-1")}>
+      <div
+        ref={box}
+        tabIndex={control ? 0 : -1}
+        onKeyDown={onKey}
+        className={cn(className, "relative overflow-hidden outline-none", control && "ring-2 ring-primary")}
+      >
+        {frame && !showPlayer && (
           <img
             src={frame}
-            alt="The cloud browser"
+            alt=""
             draggable={false}
-            onClick={(e) => void point(at(e.currentTarget, e.clientX, e.clientY))}
-            onWheel={(e) => void point({ ...at(e.currentTarget, e.clientX, e.clientY), dy: e.deltaY })}
-            className="absolute inset-0 size-full cursor-pointer object-contain"
+            onClick={(e) => {
+              if (!control) return;
+              box.current?.focus();
+              const p = at(e.currentTarget, e.clientX, e.clientY);
+              send(() => api?.browserPointer(caseId, p));
+            }}
+            onWheel={(e) => control && send(() => api?.browserPointer(caseId, { ...at(e.currentTarget, e.clientX, e.clientY), dy: e.deltaY }))}
+            className={cn("absolute inset-0 size-full object-contain", control ? "cursor-pointer" : "cursor-default")}
           />
         )}
-        {!frame && player !== "ready" && (
+        {!frame && !showPlayer && (
           <div className="absolute inset-0 flex items-center justify-center gap-2 text-[12px] text-white/70">
             <Icon icon={Loading03Icon} className="size-3.5 animate-spin" /> Connecting
           </div>
         )}
-        {player !== "failed" && (
+        {player !== "failed" && !control && (
           <iframe
             ref={ref}
             title="Live browser"
             src={src}
             allow="clipboard-read; clipboard-write"
-            className={cn("absolute inset-0 size-full transition-opacity", player === "ready" ? "opacity-100" : "pointer-events-none opacity-0")}
+            className={cn("absolute inset-0 size-full transition-opacity", showPlayer ? "opacity-100" : "pointer-events-none opacity-0")}
           />
         )}
+        <div className="pointer-events-none absolute top-2 left-2 flex items-center gap-1.5 rounded-full bg-black/60 px-2 py-0.5 text-[11px] font-medium text-white">
+          <span className="size-1.5 animate-pulse rounded-full bg-red-500" /> {control ? "You're in control" : "Live"}
+        </div>
+        <button
+          type="button"
+          aria-label="Copy live link"
+          title="Copy live link (anyone with it can watch until the session ends)"
+          onClick={() => {
+            const u = new URL(live);
+            u.searchParams.set("interactive", "false");
+            void navigator.clipboard.writeText(u.toString());
+            toast("Live link copied", { description: "Anyone with it can watch until the session ends." });
+          }}
+          className="absolute top-2 right-2 inline-flex size-7 items-center justify-center rounded-lg bg-black/60 text-white/80 hover:text-white"
+        >
+          <Icon icon={Copy01Icon} className="size-3.5" />
+        </button>
       </div>
-      <div className="pointer-events-none absolute top-2 left-2 flex items-center gap-1.5 rounded-full bg-black/60 px-2 py-0.5 text-[11px] font-medium text-white">
-        <span className="size-1.5 animate-pulse rounded-full bg-red-500" /> Live
+      <div className="flex items-center gap-2 px-1">
+        {control ? (
+          <>
+            <span className="min-w-0 flex-1 text-[12px] text-muted-foreground">Click a field, then type. Reco waits until you hand back.</span>
+            <Button size="sm" onClick={() => void handBack()}>
+              Hand back to Reco
+            </Button>
+          </>
+        ) : (
+          <Button variant="secondary" size="sm" onClick={() => void takeControl()}>
+            <Icon icon={CursorPointer01Icon} className="size-3.5" />
+            Take control
+          </Button>
+        )}
       </div>
-      <button
-        type="button"
-        aria-label="Copy live link"
-        title="Copy live link (anyone with it can watch until the session ends)"
-        onClick={() => {
-          const u = new URL(live);
-          u.searchParams.set("interactive", "false");
-          void navigator.clipboard.writeText(u.toString());
-          toast("Live link copied", { description: "Anyone with it can watch until the session ends." });
-        }}
-        className="absolute top-2 right-2 inline-flex size-7 items-center justify-center rounded-lg bg-black/60 text-white/80 hover:text-white"
-      >
-        <Icon icon={Copy01Icon} className="size-3.5" />
-      </button>
     </div>
   );
 }
 
-function BrowserView({ caseId, version, media, tall }: { caseId: string; version: number; media?: BrowserMedia; tall?: boolean }) {
+/**
+ * A recording with speed buttons. hls.js streams it from the runner, which fetches Steel's pieces
+ * ahead of playback and keeps them, so it starts quickly and 4× keeps up.
+ */
+function Recording({ caseId, rowId, className }: { caseId: string; rowId: string; className?: string }) {
   const { api } = useRunner();
-  const [playing, setPlaying] = useState<string | null>(null);
-  if (!api) return null;
-  const frame = cn("w-full rounded-xl bg-black ring-1 ring-border/60", tall ? "min-h-[360px] flex-1" : "aspect-[16/10]");
-  const sessions = media?.sessions ?? [];
+  const video = useRef<HTMLVideoElement>(null);
+  const [rate, setRate] = useState("1");
+  const [state, setState] = useState<"loading" | "ready" | "missing">("loading");
+
+  useEffect(() => {
+    const el = video.current;
+    if (!api || !el) return;
+    setState("loading");
+    const url = api.recordingUrl(caseId, rowId);
+    let hls: import("hls.js").default | null = null;
+    let gone = false;
+    void import("hls.js").then(({ default: Hls }) => {
+      if (gone) return;
+      if (Hls.isSupported()) {
+        hls = new Hls({ enableWorker: false, maxBufferLength: 60 }); // the app allows no blob: workers
+        hls.on(Hls.Events.ERROR, (_e, d) => d.fatal && setState("missing"));
+        hls.loadSource(url);
+        hls.attachMedia(el);
+      } else el.src = url;
+    });
+    return () => {
+      gone = true;
+      hls?.destroy();
+    };
+  }, [api, caseId, rowId]);
+
+  useEffect(() => {
+    if (video.current) video.current.playbackRate = Number(rate);
+  }, [rate, state]);
 
   return (
-    <div className={cn("flex flex-col gap-3", tall && "min-h-0 flex-1")}>
-      {media?.live && !playing ? (
-        <LiveBrowser caseId={caseId} live={media.live} className={frame} tall={tall} />
-      ) : playing ? (
+    <div className={cn("flex min-h-0 flex-col gap-2", className)}>
+      <div className="relative min-h-0 flex-1 overflow-hidden rounded-xl bg-black ring-1 ring-border/60">
         <video
-          key={playing}
-          src={api.recordingUrl(caseId, playing)}
+          ref={video}
           controls
           autoPlay
-          onError={() => toast("That recording isn't ready yet. Try again in a few seconds.")}
-          className={frame}
+          playsInline
+          onLoadedMetadata={() => setState("ready")}
+          onError={() => state === "loading" && setState("missing")}
+          onRateChange={(e) => setRate(String(e.currentTarget.playbackRate))}
+          className="size-full object-contain"
         />
-      ) : (
-        <img src={api.shotUrl(caseId, version)} alt="" className={cn("block max-w-full", tall ? "mx-auto" : "w-full rounded-xl ring-1 ring-border/60")} />
-      )}
-
-      {sessions.length > 0 && (
-        <div>
-          <div className="mb-1 flex items-center justify-between px-1 text-[12px] text-muted-foreground">
-            <span>Earlier sessions</span>
-            {playing && (
-              <button type="button" onClick={() => setPlaying(null)} className="hover:text-foreground">
-                {media?.live ? "Back to live" : "Close"}
-              </button>
+        {state !== "ready" && (
+          <div className="absolute inset-0 flex items-center justify-center gap-2 text-[12.5px] text-white/70">
+            {state === "loading" ? (
+              <>
+                <Icon icon={Loading03Icon} className="size-3.5 animate-spin" /> Loading the recording
+              </>
+            ) : (
+              "This recording isn't ready yet. Try again in a minute."
             )}
           </div>
-          <div className="grid gap-0.5">
+        )}
+      </div>
+      <div className="flex items-center justify-between gap-2">
+        <span className="text-[12px] text-muted-foreground">Speed</span>
+        <Segmented
+          size="sm"
+          ariaLabel="Playback speed"
+          value={rate}
+          options={["1", "2", "3", "4"].map((v) => ({ value: v, label: `${v}×` }))}
+          onChange={(v) => setRate(v)}
+        />
+      </div>
+    </div>
+  );
+}
+
+/** Earlier cloud-browser sessions: the list on the right, the chosen one playing on the left. */
+function SessionsDialog({ caseId, sessions, open, onOpenChange }: { caseId: string; sessions: NonNullable<BrowserMedia["sessions"]>; open: boolean; onOpenChange: (o: boolean) => void }) {
+  const [rowId, setRowId] = useState<string | null>(null);
+  useEffect(() => {
+    if (open) setRowId(sessions[0]?.rowId ?? null);
+  }, [open]);
+  const when = (at: string) => new Date(at).toLocaleString(undefined, { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" });
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent className="flex h-[min(640px,86svh)] flex-col gap-0 overflow-hidden p-0 sm:max-w-[min(1040px,94vw)]">
+        <DialogTitle className="flex-none px-5 pt-4 pb-3 text-[14px] font-medium">Earlier sessions</DialogTitle>
+        <div className="flex min-h-0 flex-1 gap-4 px-5 pb-5">
+          <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+            {rowId ? <Recording key={rowId} caseId={caseId} rowId={rowId} className="flex-1" /> : <div className="m-auto text-[13px] text-muted-foreground">No earlier sessions yet.</div>}
+          </div>
+          <div className="flex w-[240px] flex-none flex-col gap-0.5 overflow-y-auto">
             {sessions.map((x) => (
               <button
                 key={x.rowId}
                 type="button"
-                onClick={() => setPlaying(x.rowId)}
-                className={cn(
-                  "flex items-center gap-2.5 rounded-lg px-2 py-1.5 text-left text-[12.5px] transition-colors hover:bg-accent",
-                  playing === x.rowId && "bg-accent",
-                )}
+                onClick={() => setRowId(x.rowId)}
+                className={cn("flex items-center gap-2.5 rounded-lg px-2.5 py-2 text-left transition-colors hover:bg-accent", rowId === x.rowId && "bg-accent")}
               >
-                <Icon icon={PlayIcon} className="size-3.5 text-muted-foreground" />
-                <span className="min-w-0 flex-1 truncate">{x.site || "Cloud browser"}</span>
-                <span className="flex-none text-[11.5px] text-muted-foreground tabular-nums">
-                  {new Date(x.at).toLocaleString(undefined, { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" })}
+                <Icon icon={PlayIcon} className="size-3.5 flex-none text-muted-foreground" />
+                <span className="min-w-0 flex-1 leading-tight">
+                  <span className="block truncate text-[13px]">{x.site || "Cloud browser"}</span>
+                  <span className="block text-[11.5px] text-muted-foreground tabular-nums">{when(x.at)}</span>
                 </span>
               </button>
             ))}
           </div>
         </div>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+/** "Earlier sessions (n)": opens the sessions popup. */
+function SessionsButton({ caseId, media }: { caseId: string; media?: BrowserMedia }) {
+  const [open, setOpen] = useState(false);
+  const sessions = media?.sessions ?? [];
+  if (!sessions.length) return null;
+  return (
+    <>
+      <button type="button" onClick={() => setOpen(true)} className="inline-flex items-center gap-1.5 self-start px-1 text-[12px] text-muted-foreground hover:text-foreground">
+        <Icon icon={PlayIcon} className="size-3.5" />
+        Earlier sessions ({sessions.length})
+      </button>
+      <SessionsDialog caseId={caseId} sessions={sessions} open={open} onOpenChange={setOpen} />
+    </>
+  );
+}
+
+function BrowserView({ caseId, version, media, tall }: { caseId: string; version: number; media?: BrowserMedia; tall?: boolean }) {
+  const { api } = useRunner();
+  if (!api) return null;
+  const frame = cn("w-full rounded-xl bg-black ring-1 ring-border/60", tall ? "min-h-[360px] flex-1" : "aspect-[16/10]");
+  return (
+    <div className={cn("flex flex-col gap-3", tall && "min-h-0 flex-1")}>
+      {media?.live ? (
+        <LiveBrowser caseId={caseId} live={media.live} className={frame} tall={tall} />
+      ) : (
+        <img src={api.shotUrl(caseId, version)} alt="" className={cn("block max-w-full", tall ? "mx-auto" : "w-full rounded-xl ring-1 ring-border/60")} />
       )}
     </div>
   );
@@ -692,8 +840,9 @@ export function BrowserFull({
         <div className="flex min-h-0 flex-1 flex-col overflow-auto bg-background p-3">
           <BrowserView caseId={caseId} version={version} media={media} tall />
         </div>
-        <div className="flex-none px-4 pt-2.5 pb-3">
+        <div className="flex flex-none flex-col gap-2 px-4 pt-2.5 pb-3">
           <BrowserTools caseId={caseId} yourTurn={yourTurn} />
+          <SessionsButton caseId={caseId} media={media} />
         </div>
       </DialogContent>
     </Dialog>
@@ -712,6 +861,7 @@ export function BrowserDocked({ caseId, version, site, onExpand, yourTurn, media
       </div>
       <BrowserView caseId={caseId} version={version} media={media} />
       <BrowserTools caseId={caseId} yourTurn={yourTurn} />
+      <SessionsButton caseId={caseId} media={media} />
     </div>
   );
 }

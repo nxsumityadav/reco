@@ -132,7 +132,12 @@ export function Composer({
   disabled,
   context,
   drawer,
+  running,
+  onStop,
 }: {
+  /** Reco is working: with an empty box, the send button becomes Stop. */
+  running?: boolean;
+  onStop?: () => void;
   /** Something shown in the strip behind the top of the box when there's no context (e.g. the active plan). */
   drawer?: React.ReactNode;
   /** A tag above the box saying what this message is for (e.g. changing the plan). Focuses the box. */
@@ -387,9 +392,20 @@ export function Composer({
               <TooltipContent>Dictate · ⌘D</TooltipContent>
             </Tooltip>
           )}
-          <Button size="icon-sm" className="rounded-lg" disabled={!value.trim() || disabled} onClick={() => void submit()} aria-label="Send">
-            <Icon icon={ArrowUp02Icon} strokeWidth={2} />
-          </Button>
+          {running && onStop && !value.trim() ? (
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <Button size="icon-sm" className="rounded-lg" disabled={disabled} onClick={onStop} aria-label="Stop">
+                  <Icon icon={StopIcon} strokeWidth={2} className="fill-current" />
+                </Button>
+              </TooltipTrigger>
+              <TooltipContent>Stop Reco</TooltipContent>
+            </Tooltip>
+          ) : (
+            <Button size="icon-sm" className="rounded-lg" disabled={!value.trim() || disabled} onClick={() => void submit()} aria-label="Send">
+              <Icon icon={ArrowUp02Icon} strokeWidth={2} />
+            </Button>
+          )}
         </div>
       </div>
       )}

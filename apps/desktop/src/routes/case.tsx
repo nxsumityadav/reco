@@ -314,6 +314,20 @@ export function CaseRoute() {
               model={c.model}
               onModel={(m) => api?.patchCase(c.id, { model: m }).catch((e) => toast.error(errorText(e)))}
               disabled={!api}
+              running={!!c.running}
+              onStop={async () => {
+                if (!api) return;
+                try {
+                  await api.stop(c.id);
+                  // Stopped by accident? One tap carries on.
+                  toast("Reco stopped", {
+                    description: "Send a message whenever you want it to carry on.",
+                    action: { label: "Undo", onClick: () => void api.message(c.id, "Carry on from where you stopped.", []).catch((e) => toast.error(errorText(e))) },
+                  });
+                } catch (e) {
+                  toast.error(errorText(e));
+                }
+              }}
               placeholder={planChange ? "What should change in the plan?" : c.running ? "Reco is working. Your message will be read next" : "Message Reco"}
               onSubmit={async (text, files) => {
                 if (!api) return;

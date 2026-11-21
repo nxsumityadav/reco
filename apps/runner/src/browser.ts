@@ -9,12 +9,17 @@ export function findAgentBrowser(): string | null {
   return CANDIDATES.find((p) => existsSync(p)) ?? null;
 }
 
+/** Connect links and keys never reach the agent, the log or the screen. */
+export const redact = (t: string) =>
+  t.replace(/wss?:\/\/\S+/g, "(cloud browser)").replace(/\b(token|apiKey|api_key|key)=[^&\s"]+/gi, "$1=…").replace(/^✗\s*/, "");
+
 function run(bin: string, args: string[], timeoutMs = 45_000): Promise<string> {
   // The npm package's launcher is a Node script (the cloud worker); the Mac's is a native binary.
   const [file, argv] = bin.endsWith(".js") ? [process.execPath, [bin, ...args]] : [bin, args];
   return new Promise((resolve, reject) => {
     execFile(file, argv, { timeout: timeoutMs, maxBuffer: 8 * 1024 * 1024 }, (err, stdout, stderr) => {
-      if (err) reject(new Error((stderr || err.message).toString().trim().slice(0, 400)));
+      // Never the command line: it holds the cloud browser's private connect link.
+      if (err) reject(new Error(redact(stderr.toString().trim() || stdout.toString().trim() || (err.killed ? "The browser took too long to answer." : "The browser stopped responding.")).slice(0, 400)));
       else resolve(stdout.toString());
     });
   });
@@ -199,6 +204,8 @@ export interface CdpBrowser extends BrowserSession {
   typeFocused(value: string): Promise<boolean>;
   /** The person's click or scroll on the panel's picture; x and y are fractions of the page. */
   pointer(e: { x: number; y: number; dy?: number }): Promise<void>;
+  /** The person typing in the panel: text, or one key such as Enter, Backspace or Tab. */
+  keys(e: { text?: string; key?: string }): Promise<void>;
   /** True once the browser can't be reached (Steel ended it): start a new one. */
   readonly dead: boolean;
 }
@@ -209,7 +216,7 @@ export function cdpBrowser(o: { bin: string; cdpUrl: string; session: string; li
   let dead = false;
   let closed = false;
   const lost = (e: unknown) => {
-    if (/websocket|ECONNREFUSED|ECONNRESET|closed|disconnected|not connected|Target.*closed|404|410/i.test(String((e as Error)?.message ?? e))) dead = true;
+    if (/websocket|CDP|ECONNREFUSED|ECONNRESET|closed|disconnected|not connected|Target.*closed|404|410|stopped responding/i.test(String((e as Error)?.message ?? e))) dead = true;
     throw e;
   };
   const step = (cmd: string[]) => {
@@ -268,6 +275,14 @@ export function cdpBrowser(o: { bin: string; cdpUrl: string; session: string; li
           await run(o.bin, [...args, "mouse", "down"], 10_000);
           await run(o.bin, [...args, "mouse", "up"], 10_000);
         }
+      });
+      q = p.catch(() => {});
+      return p.catch(lost);
+    },
+    keys(e) {
+      const p = q.then(async () => {
+        if (e.text) await run(o.bin, [...args, "keyboard", "type", e.text], 20_000);
+        if (e.key) await run(o.bin, [...args, "press", e.key], 10_000);
       });
       q = p.catch(() => {});
       return p.catch(lost);

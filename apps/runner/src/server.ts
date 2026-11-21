@@ -144,6 +144,7 @@ export function createServer(opts: { store: Store; runner: () => Runner; token: 
     opts.runner().plan(c.req.param("id"), c.req.param("row"), approved, plan, note);
     return c.json({ ok: true });
   });
+  app.post("/cases/:id/stop", (c) => c.json({ stopped: opts.runner().stop(c.req.param("id")) }));
   app.post("/cases/:id/send-now", (c) => {
     opts.runner().sendNow(c.req.param("id"));
     return c.json({ ok: true });
@@ -206,6 +207,13 @@ export function createServer(opts: { store: Store; runner: () => Runner; token: 
     await opts.runner().browserPointer(c.req.param("id"), { x, y, dy: dy === undefined ? undefined : Math.max(-2000, Math.min(2000, dy)) });
     return c.json({ ok: true });
   });
+  app.post("/cases/:id/browser/keys", async (c) => {
+    const { text, key } = await c.req.json<{ text?: string; key?: string }>();
+    const okKey = key === undefined || /^(Enter|Tab|Backspace|Delete|Escape|Arrow(Up|Down|Left|Right)|Home|End|PageUp|PageDown|Space|(Shift\+)?Tab|(Meta|Control)\+[a-zA-Z])$/.test(key);
+    if ((text !== undefined && (typeof text !== "string" || text.length > 500)) || !okKey || (!text && !key)) throw new Error("Bad keys");
+    await opts.runner().browserKeys(c.req.param("id"), { text, key });
+    return c.json({ ok: true });
+  });
   // The live picture of a case's cloud browser, refreshed by the Browser panel while it's open.
   app.get("/cases/:id/browser/frame", async (c) => {
     const p = await opts.runner().liveFrame(c.req.param("id")).catch(() => null);
@@ -214,9 +222,20 @@ export function createServer(opts: { store: Store; runner: () => Runner; token: 
   });
   // A cloud browser session's recording (HLS); the app's player reads the signed segment links in it.
   app.get("/cases/:id/recording", async (c) => {
-    const m3u8 = await opts.runner().recording(c.req.param("id"), c.req.query("row") || undefined).catch(() => null);
-    if (!m3u8) return c.body(null, 404);
+    const id = c.req.param("id");
+    const row = c.req.query("row") ?? "";
+    const text = row ? await opts.runner().recordingPlaylist(id, row).catch(() => null) : null;
+    if (!text) return c.body(null, 404);
+    const base = `/cases/${encodeURIComponent(id)}/recording/piece?token=${encodeURIComponent(token)}&row=${encodeURIComponent(row)}&n=`;
+    const m3u8 = text.replace(/piece:(\d+)/g, (_m, n: string) => `${base}${n}`);
     return new Response(m3u8, { headers: { "content-type": "application/vnd.apple.mpegurl", "cache-control": "no-store" } });
+  });
+  // A recording's pieces, served from this Mac (fetched ahead and cached; see Runner.recordingPiece).
+  app.get("/cases/:id/recording/piece", async (c) => {
+    const row = c.req.query("row") ?? "";
+    const b = await opts.runner().recordingPiece(c.req.param("id"), row, Number(c.req.query("n"))).catch((e) => (console.error("[recording]", (e as Error).message), null));
+    if (!b) return c.body(null, 404);
+    return new Response(new Uint8Array(b), { headers: { "content-type": "video/mp4", "cache-control": "private, max-age=86400" } });
   });
   app.get("/cases/:id/shot", (c) => {
     const p = opts.runner().shot(c.req.param("id"));

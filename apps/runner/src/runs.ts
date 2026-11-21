@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { splitSources } from "./sources";
 import { AIMessage, HumanMessage, type BaseMessage } from "@langchain/core/messages";
@@ -157,6 +157,17 @@ export class Runner {
     for (const m of items) this.store.updateRow(caseId, m.rowId, { delivery: "seen" } as Partial<ThreadRow>);
     if (items.length) this.emit({ type: "case", caseId });
     return items.map((m) => m.text);
+  }
+
+  /** Runs the person stopped; nothing starts again until they write. */
+  private stopped = new Set<string>();
+  /** Stop: end the run in progress. Waiting messages stay for the next one. */
+  stop(caseId: string) {
+    if (!this.running.has(caseId)) return false;
+    this.stopped.add(caseId);
+    this.queue.delete(caseId);
+    this.aborts.get(caseId)?.abort();
+    return true;
   }
 
   /** Send now: stop the model call in progress and start again with what the user wrote. */
@@ -362,7 +373,7 @@ export class Runner {
           ? {
               // Reco Cloud's Steel browser, chosen in Connectors → Browser. One per case: later runs
               // reuse it, and it's released as soon as Reco is done with it (it bills while open).
-              start: (id) => this.steelFor(id),
+              start: async (id) => this.tracked(id, await this.steelFor(id)),
             }
           : findAgentBrowser()
         ? {
@@ -652,11 +663,12 @@ export class Runner {
     if (first && !this.opts.onServer) void this.endOrphanSteel().catch(() => {});
   }
   /** A Steel session from reco-connect: its id and a short-lived connect link (never Reco's key). */
-  private async steelSession(): Promise<{ id: string; websocketUrl: string; debugUrl: string; recKey: string }> {
+  private async steelSession(): Promise<{ id: string; websocketUrl: string; debugUrl: string; recKey: string; timeoutMs: number }> {
     const res = await fetch(`${this.connectBase}/browser/session`, { method: "POST", headers: { authorization: `Bearer ${this.cloud?.token ?? ""}`, "content-type": "application/json" }, body: "{}" });
-    const j = (await res.json().catch(() => ({}))) as { id?: string; websocketUrl?: string; debugUrl?: string; recKey?: string; error?: { message?: string } };
+    const j = (await res.json().catch(() => ({}))) as { id?: string; websocketUrl?: string; debugUrl?: string; recKey?: string; timeout?: number; error?: { message?: string } };
     if (!res.ok || !j.id || !j.websocketUrl) throw new Error(j.error?.message ?? `Couldn't start the cloud browser (${res.status})`);
-    return { id: j.id, websocketUrl: j.websocketUrl, debugUrl: j.debugUrl ?? "", recKey: j.recKey ?? "" };
+    // Older reco-connect deployments don't say: they ask Steel for 15 minutes.
+    return { id: j.id, websocketUrl: j.websocketUrl, debugUrl: j.debugUrl ?? "", recKey: j.recKey ?? "", timeoutMs: j.timeout || STEEL_MAX_MS };
   }
 
   /** The recording of a case's last cloud-browser session, as an HLS playlist (null until it's ready). */
@@ -671,6 +683,75 @@ export class Runner {
     });
     return res.ok ? res.text() : null;
   }
+  /**
+   * Recordings, played through this Mac: Steel's playlist with each piece served from here. Pieces
+   * are fetched ahead of playback, several at once, and kept for a few days, so playback starts fast,
+   * 4× keeps up, and watching again is instant.
+   */
+  private playlists = new Map<string, { at: number; urls: string[]; text: string }>();
+  private pieces = new Map<string, Promise<Buffer>>();
+  private async playlist(caseId: string, rowId: string) {
+    const hit = this.playlists.get(rowId);
+    if (hit && Date.now() - hit.at < 60 * 60_000) return hit; // Steel's links last 6 hours
+    const m3u8 = await this.recording(caseId, rowId);
+    if (!m3u8) return null;
+    const urls: string[] = [];
+    // Each piece's link becomes "piece:<n>"; the server turns that into its own address.
+    const text = m3u8
+      .replace(/#EXT-X-MAP:URI="([^"]+)"/, (_m, u: string) => `#EXT-X-MAP:URI="piece:${urls.push(u) - 1}"`)
+      .split("\n")
+      .map((l) => (/^https:\/\//.test(l.trim()) ? `piece:${urls.push(l.trim()) - 1}` : l))
+      .join("\n");
+    const p = { at: Date.now(), urls, text };
+    this.playlists.set(rowId, p);
+    this.pruneRecordings();
+    return p;
+  }
+  /** The recording's playlist, with "piece:<n>" in place of each piece's link. */
+  async recordingPlaylist(caseId: string, rowId: string) {
+    return (await this.playlist(caseId, rowId))?.text ?? null;
+  }
+  /** One piece of a recording, from the cache or Steel; the next few start downloading too. */
+  async recordingPiece(caseId: string, rowId: string, n: number): Promise<Buffer | null> {
+    const pl = await this.playlist(caseId, rowId);
+    if (!pl || !Number.isInteger(n) || n < 0 || n >= pl.urls.length) return null;
+    const get = (i: number) => {
+      const file = this.store.p("recordings", rowId.replace(/[^a-zA-Z0-9-]/g, ""), String(i));
+      if (existsSync(file)) return Promise.resolve(readFileSync(file));
+      const key = `${rowId}:${i}`;
+      let p = this.pieces.get(key);
+      if (!p) {
+        p = (async () => {
+          const r = await fetch(pl.urls[i], { signal: AbortSignal.timeout(60_000) });
+          if (!r.ok) throw new Error(`Recording piece ${i} (${r.status})`);
+          const b = Buffer.from(await r.arrayBuffer());
+          mkdirSync(dirname(file), { recursive: true });
+          writeFileSync(`${file}.part`, b);
+          renameSync(`${file}.part`, file);
+          return b;
+        })().finally(() => this.pieces.delete(key));
+        this.pieces.set(key, p);
+      }
+      return p;
+    };
+    // Read ahead (the first piece is the header: also fetch the first few after it).
+    for (let i = n + 1; i <= Math.min(n + 8, pl.urls.length - 1); i++) void get(i).catch(() => {});
+    return get(n);
+  }
+  /** Recordings watched more than 3 days ago are removed from this Mac (Steel keeps the original). */
+  private pruneRecordings() {
+    const root = this.store.p("recordings");
+    if (!existsSync(root)) return;
+    for (const d of readdirSync(root)) {
+      const p = join(root, d);
+      try {
+        if (Date.now() - statSync(p).mtimeMs > 3 * 86400_000) rmSync(p, { recursive: true, force: true });
+      } catch {
+        /* next time */
+      }
+    }
+  }
+
   private async releaseSteel(id: string) {
     await fetch(`${this.connectBase}/browser/release`, { method: "POST", headers: { authorization: `Bearer ${this.cloud?.token ?? ""}`, "content-type": "application/json" }, body: JSON.stringify({ id }) }).catch(() => {});
   }
@@ -680,15 +761,15 @@ export class Runner {
    * stays filled) and it's released once Reco is done: no browser step for a little while, the
    * case isn't running, and the person isn't taking a turn in it.
    */
-  private steel = new Map<string, { browser: CdpBrowser; steelId: string; rowId: string; createdAt: number; lastUsed: number; timer?: ReturnType<typeof setInterval> }>();
+  private steel = new Map<string, { browser: CdpBrowser; steelId: string; rowId: string; createdAt: number; lastUsed: number; maxMs: number; timer?: ReturnType<typeof setInterval> }>();
   private steelStarting = new Map<string, Promise<CdpBrowser>>();
 
   private steelFor(caseId: string): Promise<CdpBrowser> {
     const cur = this.steel.get(caseId);
     // Steel ends a session at 15 minutes: start a fresh one a little before that.
-    if (cur && !cur.browser.dead && Date.now() - cur.createdAt < STEEL_MAX_MS - 2 * 60_000) {
+    if (cur && !cur.browser.dead && Date.now() - cur.createdAt < cur.maxMs - 2 * 60_000) {
       cur.lastUsed = Date.now();
-      return Promise.resolve(this.tracked(caseId, cur.browser));
+      return Promise.resolve(cur.browser);
     }
     const starting = this.steelStarting.get(caseId);
     if (starting) return starting;
@@ -716,40 +797,60 @@ export class Runner {
           this.emit({ type: "case", caseId });
         },
       });
-      const entry = { browser, steelId: steel.id, rowId: row.id, createdAt: Date.now(), lastUsed: Date.now(), timer: undefined as ReturnType<typeof setInterval> | undefined };
+      const entry = { browser, steelId: steel.id, rowId: row.id, createdAt: Date.now(), lastUsed: Date.now(), maxMs: steel.timeoutMs || STEEL_MAX_MS, timer: undefined as ReturnType<typeof setInterval> | undefined };
       this.noteSteel(steel.id, true);
       // A failing check must never take the runner down (an unhandled rejection would).
       entry.timer = setInterval(() => void this.maybeEndSteel(caseId).catch((e) => console.error("[steel]", (e as Error).message)), 15_000);
       entry.timer.unref?.();
       this.steel.set(caseId, entry);
-      return this.tracked(caseId, browser);
+      return browser;
     })().finally(() => this.steelStarting.delete(caseId));
     this.steelStarting.set(caseId, p);
     return p;
   }
 
-  /** The case's browser, noting each step so an idle one can be released. */
-  private tracked(caseId: string, b: CdpBrowser): CdpBrowser {
-    const touch = <T>(p: Promise<T>) => {
+  /**
+   * The case's browser as a run sees it. Each step goes to the case's current browser: if the one
+   * the run started with was released (idle, or Steel's time limit), a new one starts and the agent
+   * is told to open the page again instead of acting on a page that's gone.
+   */
+  private tracked(caseId: string, first: CdpBrowser): CdpBrowser {
+    let current = first;
+    const restarted =
+      "The cloud browser restarted (a session lasts a limited time), so the page you had open is gone. Open it again with browser_open and redo any fields that weren't submitted.";
+    const use = async () => {
       const e = this.steel.get(caseId);
-      if (e) e.lastUsed = Date.now();
-      return p.finally(() => {
+      if (e?.browser === current && !current.dead) {
+        e.lastUsed = Date.now();
+        return { b: current, fresh: false };
+      }
+      const b = await this.steelFor(caseId);
+      const fresh = b !== current;
+      current = b;
+      return { b, fresh };
+    };
+    const done = <T>(p: Promise<T>) =>
+      p.finally(() => {
         const e = this.steel.get(caseId);
         if (e) e.lastUsed = Date.now();
       });
+    const step = async (fn: (b: CdpBrowser) => Promise<string>) => {
+      const { b, fresh } = await use();
+      return fresh ? restarted : done(fn(b));
     };
     return {
-      open: (url) => touch(b.open(url)),
-      snapshot: () => touch(b.snapshot()),
-      fill: (ref, v) => touch(b.fill(ref, v)),
-      click: (ref) => touch(b.click(ref)),
-      upload: (ref, path) => b.upload(ref, path),
-      liveUrl: () => b.liveUrl(),
-      shot: (file) => b.shot(file),
-      typeFocused: (v) => touch(b.typeFocused(v)),
-      pointer: (e) => touch(b.pointer(e)),
+      open: async (url) => done((await use()).b.open(url)),
+      snapshot: () => step((b) => b.snapshot()),
+      fill: (ref, v) => step((b) => b.fill(ref, v)),
+      click: (ref) => step((b) => b.click(ref)),
+      upload: (ref, path) => current.upload(ref, path),
+      liveUrl: () => current.liveUrl(),
+      shot: (file) => current.shot(file),
+      typeFocused: (v) => done(current.typeFocused(v)),
+      pointer: (e) => done(current.pointer(e)),
+      keys: (e) => done(current.keys(e)),
       get dead() {
-        return b.dead;
+        return current.dead;
       },
       // A run finishing doesn't end the browser; the idle check does.
       close: async () => {},
@@ -762,7 +863,7 @@ export class Runner {
     if (!e) return;
     const idle = Date.now() - e.lastUsed;
     const c = this.store.case(caseId);
-    const over = Date.now() - e.createdAt >= STEEL_MAX_MS;
+    const over = Date.now() - e.createdAt >= e.maxMs;
     const done = !c || c.status === "resolved" || c.paused;
     if (over || e.browser.dead || done) return this.endSteel(caseId);
     // Waiting on the person mid-task (their turn in the browser, an approval to submit, a question):
@@ -1368,6 +1469,14 @@ export class Runner {
         if (row) this.store.updateRow(caseId, rowId, { title: row.steps.length > 1 ? "Gathered context" : row.steps[0]?.label ?? "Worked" } as Partial<ThreadRow>);
       }
       this.running.delete(caseId);
+      if (this.stopped.delete(caseId)) {
+        this.aborts.delete(caseId);
+        this.store.push(caseId, { type: "notice", tone: "info", text: "Stopped. Send a message when you want Reco to carry on." });
+        this.store.patchCase(caseId, { status: "needs_you" });
+        this.emit({ type: "state" });
+        this.emit({ type: "case", caseId });
+        return;
+      }
       this.emit({ type: "state" });
       this.emit({ type: "case", caseId });
       if (followUp) {
@@ -1486,6 +1595,13 @@ export class Runner {
     this.emit({ type: "case", caseId });
   }
 
+  /** The person types in the panel's picture of the cloud browser (what they type isn't logged). */
+  async browserKeys(caseId: string, e: { text?: string; key?: string }) {
+    const cloud = this.cloudBrowser(caseId);
+    if (!cloud) throw new Error("The cloud browser has closed.");
+    await cloud.keys(e);
+  }
+
   /** The person clicks or scrolls in the panel's picture of the cloud browser. */
   async browserPointer(caseId: string, e: { x: number; y: number; dy?: number }) {
     const cloud = this.cloudBrowser(caseId);
@@ -1530,12 +1646,12 @@ function friendlyError(msg: string) {
 
 type PlanRow = Extract<ThreadRow, { type: "plan" }>;
 
-/** Steel's hard limit for one session (reco-connect asks for 15 minutes). */
+/** Steel's hard limit for one session when reco-connect doesn't say (older deployments ask for 15 minutes). */
 const STEEL_MAX_MS = 15 * 60_000;
 /** Release a case's cloud browser after this long without a browser step, once its run is over… */
 const STEEL_IDLE_MS = 60_000;
 /** …or, while the run is still thinking, after this long. */
-const STEEL_IDLE_RUNNING_MS = 4 * 60_000;
+const STEEL_IDLE_RUNNING_MS = 5 * 60_000;
 /** …or, while it waits on the person (an approval, a question, their turn), after this long. */
 const STEEL_WAIT_MS = 10 * 60_000;
 
