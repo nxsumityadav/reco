@@ -28,6 +28,7 @@ const runner: TelegramRunner = {
   },
   decide: (id, row, ok) => calls.push(`decide:${id}:${row}:${ok}`),
   plan: (id, row, ok) => calls.push(`plan:${id}:${row}:${ok}`),
+  addUpload: async (id, name, bytes) => (calls.push(`upload:${id}:${name}:${bytes.toString()}`), { id: "file1", name }),
   connect: async (t) => (calls.push(`connect:${t}`), { redirectUrl: `https://connect.example/${t}` }),
   connections: async () => [{ toolkit: "GMAIL", status: "ACTIVE" }],
 };
@@ -40,9 +41,12 @@ before(async () => {
     let body = "";
     req.on("data", (c) => (body += c));
     req.on("end", () => {
+      // File downloads: /file/bot<token>/<path>
+      if (req.url!.startsWith("/file/")) return res.end("%PDF-1.4 invoice");
       const method = req.url!.split("/").pop()!;
       const b = JSON.parse(body || "{}");
       res.setHeader("content-type", "application/json");
+      if (method === "getFile") return res.end(JSON.stringify({ ok: true, result: { file_path: "documents/invoice.pdf" } }));
       if (method === "getMe") return res.end(JSON.stringify({ ok: true, result: { username: "reco_test_bot" } }));
       if (method === "getUpdates") {
         const out = queue;
@@ -193,4 +197,35 @@ test("the app's 'Connect from Telegram' link opens the app list", async () => {
   push({ message: { message_id: 16, chat: ME, text: "/start apps" } });
   await settle();
   assert.ok(buttonsOf(lastSent()).some((b) => b.text === "Connect Outlook"));
+});
+
+test("a PDF sent in the chat is added to the current case", async () => {
+  tap("c:case00000002"); // pick the case to talk about
+  await settle();
+  const before = calls.length;
+  push({ message: { message_id: 20, chat: ME, caption: "Here's the invoice", document: { file_id: "F1", file_name: "invoice.pdf", file_size: 2048 } } });
+  await settle();
+  const after = calls.slice(before);
+  assert.ok(after.includes("upload:case00000002:invoice.pdf:%PDF-1.4 invoice"), after.join(" | "));
+  assert.ok(after.some((c) => c.startsWith("message:case00000002:Here's the invoice")), "the caption goes with it");
+  assert.match(String(lastSent().body.text), /Got invoice\.pdf\. Added to Cult\.fit membership refund/);
+});
+
+test("a photo with no case picked starts a new case with it", async () => {
+  store.saveSettings({ telegram: { ...store.settings().telegram, activeCase: undefined } });
+  const before = calls.length;
+  push({ message: { message_id: 21, chat: ME, text: "/new" } });
+  await settle();
+  push({ message: { message_id: 22, chat: ME, photo: [{ file_id: "P-small", width: 90, height: 90 }, { file_id: "P-big", width: 1280, height: 960, file_size: 90000 }] } });
+  await settle();
+  const after = calls.slice(before);
+  assert.ok(after.some((c) => /^upload:inbox:photo-.*\.jpg:/.test(c)), after.join(" | "));
+  assert.ok(after.some((c) => c.startsWith("new:I've sent photo-")));
+});
+
+test("files from other chats are ignored", async () => {
+  const before = calls.length;
+  push({ message: { message_id: 23, chat: { id: 999, type: "private" }, document: { file_id: "F2", file_name: "x.pdf" } } });
+  await settle();
+  assert.equal(calls.slice(before).filter((c) => c.startsWith("upload")).length, 0);
 });

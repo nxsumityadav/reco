@@ -11,6 +11,7 @@ import type { Store, ThreadRow } from "./store";
 
 export interface TelegramRunner {
   createCase(text: string, fileIds?: string[]): { id: string };
+  addUpload(caseId: string, name: string, bytes: Buffer): Promise<{ id: string; name: string }>;
   message(caseId: string, text: string, fileIds?: string[]): unknown;
   answer(caseId: string, rowId: string, answer: string, fileIds?: string[]): unknown;
   decide(caseId: string, rowId: string, approved: boolean, args?: Record<string, unknown>): unknown;
@@ -21,7 +22,15 @@ export interface TelegramRunner {
 
 interface Update {
   update_id: number;
-  message?: { message_id: number; chat: { id: number; first_name?: string; username?: string; type: string }; text?: string; reply_to_message?: { message_id: number } };
+  message?: {
+    message_id: number;
+    chat: { id: number; first_name?: string; username?: string; type: string };
+    text?: string;
+    caption?: string;
+    document?: { file_id: string; file_name?: string; file_size?: number; mime_type?: string };
+    photo?: { file_id: string; file_size?: number; width: number; height: number }[];
+    reply_to_message?: { message_id: number };
+  };
   callback_query?: { id: string; data?: string; message?: { message_id: number; chat: { id: number } } };
 }
 
@@ -180,9 +189,12 @@ export class TelegramBridge {
   private async handle(u: Update) {
     if (u.callback_query) return this.onButton(u.callback_query);
     const m = u.message;
-    if (!m?.text) return;
-    const text = m.text.trim();
+    if (!m) return;
     const paired = this.cfg.chatId;
+    // A PDF, photo or other file from the linked chat: it joins the case like an upload in the app.
+    if ((m.document || m.photo?.length) && paired && m.chat.id === paired) return this.onFile(m, paired);
+    if (!m.text) return;
+    const text = m.text.trim();
 
     // Not linked yet: only the pairing code links a chat, and only a private one.
     if (!paired) {
@@ -229,6 +241,50 @@ export class TelegramBridge {
       return this.send(paired, "Which case is this for?", { buttons: [...this.caseButtons(), [{ text: "＋ Start a new case with this", callback_data: "nt" }]] });
     }
     this.toCase(caseId, text);
+  }
+
+  /** Downloads a file sent in the chat and adds it to the right case (or starts one with it). */
+  private async onFile(m: NonNullable<Update["message"]>, chat: number) {
+    const doc = m.document;
+    const photo = m.photo?.length ? m.photo.reduce((a, b) => (b.width * b.height > a.width * a.height ? b : a)) : null;
+    const fileId = doc?.file_id ?? photo?.file_id;
+    const size = doc?.file_size ?? photo?.file_size ?? 0;
+    if (!fileId) return;
+    // Telegram lets bots download files up to 20 MB.
+    if (size > 20 * 1024 * 1024) return this.send(chat, "That file is over 20 MB, which Telegram won't hand to bots. Add it in the Reco app instead.");
+    const name = doc?.file_name ?? `photo-${new Date().toISOString().slice(0, 19).replace(/[:T]/g, "-")}.jpg`;
+    const caption = m.caption?.trim() ?? "";
+
+    let bytes: Buffer;
+    try {
+      const f = await this.call<{ file_path?: string }>("getFile", { file_id: fileId });
+      if (!f.file_path) throw new Error("no path");
+      const res = await fetch(`${this.apiBase}/file/bot${this.token}/${f.file_path}`);
+      if (!res.ok) throw new Error(String(res.status));
+      bytes = Buffer.from(await res.arrayBuffer());
+    } catch {
+      return this.send(chat, "Couldn't download that file from Telegram. Try sending it again.");
+    }
+
+    // Which case: the one replied to, else the one picked, else the last one Reco wrote about.
+    const target = this.awaitingNew ? null : ((m.reply_to_message && this.sentFor.get(m.reply_to_message.message_id)) ?? this.active() ?? this.lastCase);
+    try {
+      if (!target || !this.store.case(target)) {
+        this.awaitingNew = false;
+        const up = await this.runner().addUpload("inbox", name, bytes);
+        const c = this.runner().createCase(caption || `I've sent ${name} about a problem with a purchase.`, [up.id]);
+        this.setActive(c.id);
+        return this.send(chat, `Got ${name}. Started a new case with it; Reco is reading it now.`, { buttons: [[{ text: "My cases", callback_data: "ca" }]] });
+      }
+      const up = await this.runner().addUpload(target, name, bytes);
+      const waiting = this.store.thread(target).find((r) => r.type === "question" && r.status === "pending" && r.waiting);
+      if (waiting) this.runner().answer(target, waiting.id, caption || `Here's ${name}.`, [up.id]);
+      else this.runner().message(target, caption || `I've added ${name}.`, [up.id]);
+      this.lastCase = target;
+      return this.send(chat, `Got ${name}. Added to ${clip(this.store.case(target)!.title, 50)}.`);
+    } catch (e) {
+      return this.send(chat, (e as Error).message);
+    }
   }
 
   /** Sends what the person wrote to a case: as the answer if Reco is waiting on a question. */
@@ -452,7 +508,8 @@ export class TelegramBridge {
       case "connect":
         return r.status === "pending" ? { text: `${head}Reco needs ${esc(r.toolkit)} connected: ${esc(r.reason)}\nOpen Reco to connect it.` } : null;
       case "notice":
-        return r.tone === "error" ? { text: `${head}${esc(r.text)}` } : null;
+        // Errors, and news such as "New email from Flipkart: …".
+        return r.tone === "error" || /^New email from /.test(r.text) ? { text: `${head}${esc(r.text)}` } : null;
       default:
         return null;
     }

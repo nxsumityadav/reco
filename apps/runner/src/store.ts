@@ -185,6 +185,14 @@ export class Store {
     return join(this.root, ...parts);
   }
 
+  /** Gmail message ids the mail watcher has already handled. */
+  mailSeen(): string[] {
+    return this.read<string[]>("mail-seen.json", []);
+  }
+  saveMailSeen(ids: string[]) {
+    this.write("mail-seen.json", ids.slice(-2000));
+  }
+
   private read<T>(rel: string, fallback: T): T {
     try {
       return JSON.parse(readFileSync(this.p(rel), "utf8")) as T;

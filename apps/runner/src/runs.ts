@@ -31,7 +31,7 @@ import { findAgentBrowser, localBrowser, refreshShot, typeIntoFocused } from "./
 import { seedMemory } from "./onboarding";
 import { readUrl } from "./reader";
 import { canSee, readFile, VISION_ORDER, VISION_PROMPT, visionJpeg } from "./understand";
-import { LIMITS } from "./limits";
+import { LIMITS, uploadBlocked } from "./limits";
 import { CloudFileSync, FileSync, parseStorage, type StorageConfig } from "./storage";
 import { FileSaver } from "./saver";
 import type { CaseRow, Source, Store, ThreadRow, ToolStepRow } from "./store";
@@ -686,6 +686,16 @@ export class Runner {
   }
 
   /** Start a new case from the user's first message. */
+  /** Adds a file the person sent (app or Telegram): limits, reading, photo description. */
+  async addUpload(caseId: string, name: string, bytes: Buffer): Promise<{ id: string; name: string }> {
+    const blocked = uploadBlocked(bytes.length, this.store.files(caseId).length, this.store.files().reduce((n, f) => n + f.size, 0));
+    if (blocked) throw new Error(blocked);
+    const { kind, text, needsVision } = await readFile(name, bytes);
+    const row = this.store.addFile(caseId, name, bytes, { kind, origin: "you", text });
+    if (needsVision) void this.see(row.id);
+    return { id: row.id, name: row.name };
+  }
+
   createCase(text: string, fileIds: string[] = [], model?: string): CaseRow {
     const now = new Date().toISOString();
     const c: CaseRow = {
@@ -843,9 +853,73 @@ export class Runner {
     this.emit({ type: "state" });
   }
 
+  private mailCheckedAt = 0;
+  private mailBusy = false;
+
+  /**
+   * Watches Gmail for new mail from the brands of open cases, every few minutes, without the AI.
+   * A new email wakes its case at once, and Reco handles it: reads it, gathers what the brand asked
+   * for, asks the person only for what's missing, and replies in the thread.
+   */
+  async watchMail() {
+    if (this.mailBusy || Date.now() - this.mailCheckedAt < MAIL_EVERY_MS) return;
+    this.mailCheckedAt = Date.now();
+    if (this.store.settings().paused) return;
+    const open = this.store.cases().filter((c) => c.status !== "resolved" && !c.paused);
+    // Who counts as the brand: the case's approved domains and addresses.
+    const senders = new Map<string, string>();
+    for (const c of open) {
+      for (const d of c.allowedDomains) senders.set(d.toLowerCase().replace(/^@/, ""), c.id);
+      for (const a of c.allowedRecipients) senders.set(a.toLowerCase().replace(/^@/, ""), c.id);
+    }
+    if (!senders.size) return;
+    this.mailBusy = true;
+    try {
+      const composio = await this.composioClient().catch(() => null);
+      if (!composio) return;
+      const from = [...senders.keys()].slice(0, 25).map((s) => `from:${s}`).join(" OR ");
+      const res = (await composio.tools.execute("GMAIL_FETCH_EMAILS", {
+        userId: this.userId,
+        arguments: { query: `newer_than:3d -from:me (${from})`, max_results: 20, include_payload: false, verbose: false },
+        dangerouslySkipVersionCheck: true,
+      })) as { successful?: boolean; data?: { messages?: MailMeta[] } };
+      const seen = new Set(this.store.mailSeen());
+      const fresh = (res.data?.messages ?? []).filter((m) => m.messageId && !seen.has(m.messageId));
+      for (const m of fresh) {
+        seen.add(m.messageId);
+        const addr = (m.sender.match(/<([^>]+)>/)?.[1] ?? m.sender).trim().toLowerCase();
+        const domain = addr.split("@")[1] ?? "";
+        const caseId = senders.get(addr) ?? [...senders.entries()].find(([k]) => domain === k || domain.endsWith(`.${k}`))?.[1];
+        const c = caseId ? this.store.case(caseId) : undefined;
+        if (!c) continue;
+        // Only mail that arrived after the case last moved: older mail Reco has already seen in the case.
+        const lastRow = this.store.thread(c.id).filter((t) => t.type === "agent" || t.type === "user").at(-1);
+        const at = Number(m.messageTimestamp) ? new Date(Number(m.messageTimestamp)).getTime() : Date.parse(m.messageTimestamp ?? "");
+        if (lastRow && at && at < Date.parse(lastRow.at)) continue;
+        this.store.push(c.id, { type: "notice", tone: "info", text: `New email from ${m.sender.replace(/<[^>]+>/, "").trim() || addr}: “${m.subject ?? "(no subject)"}”` });
+        this.store.patchCase(c.id, { nextCheckAt: undefined });
+        this.emit({ type: "case", caseId: c.id });
+        void this.run(c.id, {
+          message:
+            `A new email just arrived from ${addr}: "${m.subject ?? ""}" (thread ${m.threadId}). Handle it now, without waiting to be asked. ` +
+            `Read the whole message with GMAIL_FETCH_MESSAGE_BY_THREAD_ID. If the brand asks for details or documents (order or invoice number, photos, serial number, address, bank details for a refund), ` +
+            `take what you already have from the case files, earlier emails and memory; ask the user with ask_user (accept_files for documents) only for what's missing, all in one go; ` +
+            `then reply in the same thread with GMAIL_REPLY_TO_THREAD, attaching the files. If they made an offer or settlement, bring it to the user with your recommendation. ` +
+            `If they resolved it, tell the user and ask them to confirm. Then update the plan and the case's goal and next check.`,
+        });
+      }
+      this.store.saveMailSeen([...seen]);
+    } catch (e) {
+      console.error("[mail]", (e as Error).message.slice(0, 200));
+    } finally {
+      this.mailBusy = false;
+    }
+  }
+
   /** Periodic wake-up: cases whose next check is due run again. */
   tick() {
     void this.syncFiles();
+    void this.watchMail();
     const now = new Date().toISOString();
     for (const c of this.store.cases()) {
       // Stuck on a question with no text while every visible question is answered: move on.
@@ -1230,6 +1304,16 @@ function friendlyError(msg: string) {
 }
 
 type PlanRow = Extract<ThreadRow, { type: "plan" }>;
+
+/** How often the mail watcher looks for brand replies (no AI involved). */
+const MAIL_EVERY_MS = Math.max(Number(process.env.RECO_MAIL_CHECK_MINUTES) || 5, 1) * 60_000;
+interface MailMeta {
+  messageId: string;
+  threadId: string;
+  sender: string;
+  subject?: string;
+  messageTimestamp?: string;
+}
 
 /** What a scheduled check asks the agent to do. */
 function scheduledCheck(c: CaseRow) {
