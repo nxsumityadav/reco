@@ -76,20 +76,30 @@ export function refreshShot(caseId: string, shotsDir: string) {
  * straight from the vault and is never shown to the model.
  */
 /**
+ * What the agent sees of a page: its address and title, the interactive snapshot (refs to act on),
+ * and, after opening, clicking or submitting, the start of its visible text. A snapshot of controls
+ * alone can't show a confirmation ("Thanks, request #123") or an error, so without the text the agent
+ * can't tell a submit worked and tries again.
+ *
  * Forms embedded from another site (Typeform, HubSpot, Tally, Google Forms…) live in iframes that a
- * page snapshot can't reach. List them so the agent can open the form directly and fill it there.
+ * snapshot can't reach: they're listed so the agent can open the form directly.
  */
-const FRAMES =
-  "JSON.stringify([...document.querySelectorAll('iframe')].map(f => f.src).filter(s => /^https?:/.test(s) && !/(youtube|vimeo|google\\.com\\/maps|recaptcha|stripe|intercom|doubleclick|googletagmanager)/.test(s)).slice(0, 5))";
-async function withFrames(bin: string, args: string[], snap: string): Promise<string> {
+const PAGE =
+  "JSON.stringify({ u: location.href, t: document.title, x: (document.body ? document.body.innerText : '').replace(/[ \\t]+/g, ' ').replace(/\\n\\s*\\n+/g, '\\n').trim().slice(0, 1500), " +
+  "f: [...document.querySelectorAll('iframe')].map(f => f.src).filter(s => /^https?:/.test(s) && !/(youtube|vimeo|google\\.com\\/maps|recaptcha|stripe|intercom|doubleclick|googletagmanager)/.test(s)).slice(0, 5) })";
+async function pageView(bin: string, args: string[], snap: string, withText: boolean): Promise<string> {
+  let p: { u: string; t: string; x: string; f: string[] } | null = null;
   try {
-    const out = await run(bin, [...args, "eval", FRAMES], 10_000);
-    const urls = JSON.parse(JSON.parse(out.trim() || '"[]"')) as string[];
-    if (!urls.length) return snap;
-    return `${snap}\n\nThis page embeds content from other sites in frames the snapshot can't see into. If the form you need isn't above, open it directly:\n${urls.map((u) => `- ${u}`).join("\n")}`;
+    const out = await run(bin, [...args, "eval", PAGE], 10_000);
+    p = JSON.parse(JSON.parse(out.trim()));
   } catch {
-    return snap;
+    /* the snapshot alone still works */
   }
+  if (!p) return snap.slice(0, 12_000);
+  const parts = [`Page: ${p.t || "(no title)"} — ${p.u}`, snap.trim() ? snap.slice(0, 10_000) : "(no buttons, links or fields on this page)"];
+  if (withText && p.x) parts.push(`Text on the page (start):\n${p.x}`);
+  if (p.f?.length) parts.push(`This page embeds content from other sites in frames the snapshot can't see into. If the form you need isn't above, open it directly:\n${p.f.map((u) => `- ${u}`).join("\n")}`);
+  return parts.join("\n\n");
 }
 
 /** In a page: is a field selected (input, text area, editable area, or a field inside an iframe)? */
@@ -153,9 +163,9 @@ export function localBrowser(caseId: string, shotsDir: string, onShot: (file: st
     exclusive(async () => {
       await useTab(bin, caseId);
       if (args.length) await run(bin, [...base, ...args]);
-      const out = await withFrames(bin, base, await run(bin, [...base, "snapshot", "-i"]));
+      const out = await pageView(bin, base, await run(bin, [...base, "snapshot", "-i"]), args[0] !== "fill");
       await shot();
-      return out.slice(0, 12_000);
+      return out;
     });
 
   return {
@@ -205,7 +215,7 @@ export function cdpBrowser(o: { bin: string; cdpUrl: string; session: string; li
   const step = (cmd: string[]) => {
     const p = q.then(async () => {
       if (cmd.length) await run(o.bin, [...args, ...cmd], 60_000);
-      return (await withFrames(o.bin, args, await run(o.bin, [...args, "snapshot", "-i"], 60_000))).slice(0, 12_000);
+      return pageView(o.bin, args, await run(o.bin, [...args, "snapshot", "-i"], 60_000), cmd[0] !== "fill");
     });
     q = p.catch(() => {});
     return p.catch(lost);

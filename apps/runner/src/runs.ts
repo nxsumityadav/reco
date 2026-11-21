@@ -717,7 +717,9 @@ export class Runner {
         },
       });
       const entry = { browser, steelId: steel.id, rowId: row.id, createdAt: Date.now(), lastUsed: Date.now(), timer: undefined as ReturnType<typeof setInterval> | undefined };
-      entry.timer = setInterval(() => void this.maybeEndSteel(caseId), 15_000);
+      this.noteSteel(steel.id, true);
+      // A failing check must never take the runner down (an unhandled rejection would).
+      entry.timer = setInterval(() => void this.maybeEndSteel(caseId).catch((e) => console.error("[steel]", (e as Error).message)), 15_000);
       entry.timer.unref?.();
       this.steel.set(caseId, entry);
       return this.tracked(caseId, browser);
@@ -759,13 +761,15 @@ export class Runner {
     const e = this.steel.get(caseId);
     if (!e) return;
     const idle = Date.now() - e.lastUsed;
-    const theirTurn = this.store.thread(caseId).some((r) => r.type === "handoff" && r.status === "pending");
     const c = this.store.case(caseId);
     const over = Date.now() - e.createdAt >= STEEL_MAX_MS;
     const done = !c || c.status === "resolved" || c.paused;
     if (over || e.browser.dead || done) return this.endSteel(caseId);
-    if (theirTurn) return; // the person is working in it; Steel's own limit still applies
-    if (this.running.has(caseId) ? idle >= STEEL_IDLE_RUNNING_MS : idle >= STEEL_IDLE_MS) await this.endSteel(caseId);
+    // Waiting on the person mid-task (their turn in the browser, an approval to submit, a question):
+    // keep the page as it is for a while, so a filled form is still there when they answer.
+    const waiting = this.store.thread(caseId).some((r) => (r.type === "handoff" || r.type === "approval" || r.type === "question") && r.status === "pending");
+    const limit = this.running.has(caseId) ? STEEL_IDLE_RUNNING_MS : waiting ? STEEL_WAIT_MS : STEEL_IDLE_MS;
+    if (idle >= limit) await this.endSteel(caseId);
   }
 
   /** Release the case's Steel browser now and mark its card finished (its recording follows). */
@@ -776,12 +780,41 @@ export class Runner {
     if (e.timer) clearInterval(e.timer);
     await e.browser.close().catch(() => {});
     await this.releaseSteel(e.steelId);
+    this.noteSteel(e.steelId, false);
+    if (!this.store.case(caseId)) return; // the case was deleted
     this.store.updateRow(caseId, e.rowId, { status: "done", live: undefined } as Partial<ThreadRow>);
     this.emit({ type: "case", caseId });
   }
 
+  /**
+   * Open Steel sessions, on disk: if Reco quits, crashes or restarts, the next start releases them
+   * even when their case is gone.
+   */
+  private noteSteel(id: string, open: boolean) {
+    const file = this.store.p("steel-open.json");
+    let ids: string[] = [];
+    try {
+      ids = JSON.parse(readFileSync(file, "utf8"));
+    } catch {
+      /* none yet */
+    }
+    ids = open ? [...new Set([...ids, id])] : ids.filter((x) => x !== id);
+    writeFileSync(file, JSON.stringify(ids));
+  }
+
   /** Steel browsers this Mac left open (Reco quit or restarted): release them, close their cards. */
   private async endOrphanSteel() {
+    let ids: string[] = [];
+    try {
+      ids = JSON.parse(readFileSync(this.store.p("steel-open.json"), "utf8"));
+    } catch {
+      /* none */
+    }
+    const mine = new Set([...this.steel.values()].map((e) => e.steelId));
+    for (const id of ids.filter((x) => !mine.has(x))) {
+      await this.releaseSteel(id);
+      this.noteSteel(id, false);
+    }
     for (const c of this.store.cases()) {
       for (const r of this.store.thread(c.id)) {
         if (r.type !== "browser" || r.status !== "live" || this.steel.get(c.id)?.rowId === r.id) continue;
@@ -1503,6 +1536,8 @@ const STEEL_MAX_MS = 15 * 60_000;
 const STEEL_IDLE_MS = 60_000;
 /** …or, while the run is still thinking, after this long. */
 const STEEL_IDLE_RUNNING_MS = 4 * 60_000;
+/** …or, while it waits on the person (an approval, a question, their turn), after this long. */
+const STEEL_WAIT_MS = 10 * 60_000;
 
 /** How often the mail watcher looks for brand replies (no AI involved). */
 const MAIL_EVERY_MS = Math.max(Number(process.env.RECO_MAIL_CHECK_MINUTES) || 5, 1) * 60_000;

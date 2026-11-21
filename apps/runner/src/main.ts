@@ -77,6 +77,8 @@ serve({ fetch: app.fetch, hostname: "127.0.0.1", port }, (info) => {
 setInterval(() => void cloud.cycle().finally(() => runner.tick()), 60_000);
 
 for (const sig of ["SIGINT", "SIGTERM"] as const) process.on(sig, () => process.exit(0));
+// A stray failed promise (a background check, a sync) is logged; it doesn't stop every case.
+process.on("unhandledRejection", (e) => console.error("[unhandled]", e instanceof Error ? e.stack ?? e.message : e));
 // When the app started us, exit as soon as it goes away (its pipe to our stdin closes).
 if (process.env.RECO_PARENT === "app") {
   process.stdin.on("end", () => process.exit(0));
