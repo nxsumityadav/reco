@@ -20,6 +20,7 @@ import { ActionCard } from "@/components/action-card";
 import { RenameInput, useCaseActions } from "@/components/case-actions";
 import { Composer } from "@/components/composer";
 import { FileRow, FileViewer, fileIcon, when } from "@/components/file-preview";
+import type { BrowserMedia } from "@/components/thread-blocks";
 import { Icon } from "@/components/icon";
 import { BrandLogo, KindTile, Logo } from "@/components/reco";
 import { Segmented } from "@/components/segmented";
@@ -98,6 +99,8 @@ export function CaseRoute() {
 
   // A browser that starts mid-run opens full size the first time.
   const browserRow = data?.thread.findLast((r): r is Extract<Row, { type: "browser" }> => r.type === "browser");
+  // Steel: its live view while it runs, its recording after.
+  const browserMedia = browserRow ? { live: browserRow.status === "live" ? browserRow.live : undefined, recorded: !!browserRow.steel && browserRow.status === "done" } : undefined;
   const version = id ? caseVersion[id] ?? 0 : 0;
   useEffect(() => {
     setBrowserFull(false);
@@ -362,12 +365,13 @@ export function CaseRoute() {
           </div>
         ) : (
           <div className="flex min-h-0 w-[300px] flex-1 flex-col">
-            <Rail yourTurn={data.thread.some((r) => r.type === "handoff" && r.status === "pending")} c={c} files={data.files} tab={tab} setTab={setTab} hasBrowser={!!browserRow} version={version} site={browserRow?.site ?? ""} onPreview={setPreview} onExpandBrowser={() => setBrowserFull(true)} />
+            <Rail media={browserMedia} yourTurn={data.thread.some((r) => r.type === "handoff" && r.status === "pending")} c={c} files={data.files} tab={tab} setTab={setTab} hasBrowser={!!browserRow} version={version} site={browserRow?.site ?? ""} onPreview={setPreview} onExpandBrowser={() => setBrowserFull(true)} />
           </div>
         )}
       </aside>
       {browserRow && (
         <BrowserFull
+          media={browserMedia}
           yourTurn={data.thread.some((r) => r.type === "handoff" && r.status === "pending")}
           caseId={c.id}
           open={browserFull}
@@ -911,6 +915,7 @@ function Rail({
   onPreview,
   onExpandBrowser,
   yourTurn,
+  media,
 }: {
   c: CaseRow;
   files: FileMeta[];
@@ -922,6 +927,7 @@ function Rail({
   onPreview: (id: string) => void;
   onExpandBrowser: () => void;
   yourTurn?: boolean;
+  media?: BrowserMedia;
 }) {
   const yours = files.filter((f) => f.origin === "you");
   const made = files.filter((f) => f.origin === "reco");
@@ -945,7 +951,7 @@ function Rail({
 
       <div className="min-h-0 flex-1 overflow-y-auto">
         {tab === "browser" && hasBrowser ? (
-          <BrowserDocked caseId={c.id} version={version} site={site} onExpand={onExpandBrowser} yourTurn={yourTurn} />
+          <BrowserDocked caseId={c.id} version={version} site={site} onExpand={onExpandBrowser} yourTurn={yourTurn} media={media} />
         ) : tab === "details" ? (
           <div className="flex flex-col gap-6 px-4 pt-3 pb-6">
             <div className="flex flex-col items-start gap-3 rounded-card bg-background p-3">

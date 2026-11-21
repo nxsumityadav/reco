@@ -163,7 +163,7 @@ export function localBrowser(caseId: string, shotsDir: string, onShot: (file: st
  * A browser somewhere else (Steel, in the cloud), driven by the same agent-browser over CDP, so the
  * agent sees the same snapshots and refs as on the Mac. One session per case run; no screenshots.
  */
-export function cdpBrowser(o: { bin: string; cdpUrl: string; session: string; onPage?: (url: string) => void; onClose?: () => Promise<void> }): BrowserSession {
+export function cdpBrowser(o: { bin: string; cdpUrl: string; session: string; live?: string; onPage?: (url: string) => void; onClose?: () => Promise<void> }): BrowserSession {
   const args = ["--session", o.session, "--cdp", o.cdpUrl];
   let q: Promise<unknown> = Promise.resolve();
   const step = (cmd: string[]) => {
@@ -183,7 +183,7 @@ export function cdpBrowser(o: { bin: string; cdpUrl: string; session: string; on
     fill: (ref, value) => step(["fill", ref, value]),
     click: (ref) => step(["click", ref]),
     upload: async () => "Uploading files isn't possible from the cloud: the user's files stay on their Mac. Leave this step for when the Mac is on.",
-    liveUrl: () => null,
+    liveUrl: () => o.live ?? null,
     async close() {
       await run(o.bin, [...args, "close"], 15_000).catch(() => "");
       await o.onClose?.();

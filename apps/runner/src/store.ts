@@ -95,7 +95,16 @@ export type ThreadRow = { id: string; at: string } & (
       status: "pending" | "approved" | "declined";
     }
   | { type: "artifact"; fileId: string; name: string; caption?: string }
-  | { type: "browser"; site: string; status: "live" | "paused" | "done"; steps: { label: string; done: boolean }[] }
+  | {
+      type: "browser";
+      site: string;
+      status: "live" | "paused" | "done";
+      steps: { label: string; done: boolean }[];
+      /** Steel's live view (watch, or take control) while the session runs. */
+      live?: string;
+      /** The Steel session and the key that lets this person fetch its recording afterwards. */
+      steel?: { id: string; key: string };
+    }
   | { type: "handoff"; reason: string; status: "pending" | "done" }
   | {
       type: "plan";
